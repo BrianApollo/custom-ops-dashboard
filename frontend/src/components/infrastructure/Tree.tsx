@@ -24,7 +24,9 @@ export function Tree({ data, tree, selectedKey, onSelect, searching }: TreeProps
       return next
     })
 
-  const row = (item: Item) => <ItemButton data={data} item={item} selected={item.key === selectedKey} onSelect={onSelect} />
+  const row = (item: Item) => (
+    <ItemButton data={data} item={item} selected={item.key === selectedKey} onSelect={onSelect} clickLabel="show only what it is connected to" />
+  )
 
   // a row that opens to show what is under it
   const branch = (path: string, item: Item, children: ReactNode) => (
@@ -115,7 +117,7 @@ export function Tree({ data, tree, selectedKey, onSelect, searching }: TreeProps
           <h3 id="infra-unlinked" className="px-2 text-sm font-semibold">
             Not linked to a profile ({unlinkedCount})
           </h3>
-          <p className="mt-0.5 px-2 text-xs text-neutral-500">Records that no profile or Business Manager leads to.</p>
+          <p className="mt-0.5 px-2 text-xs text-neutral-500">Records that no profile, Business Manager or ad account leads to.</p>
           <div className="mt-3 space-y-4">
             {bms('unlinked', unlinked.bms)}
             {leaves('adAccount', unlinked.adAccounts)}

@@ -42,7 +42,7 @@ export const KINDS: Record<Kind, KindMeta> = {
     syncedField: 'Last Synced',
     icon: Building2,
     fields:
-      'BM ID,BM Name,BM Status,Verification Status,Last Synced,System User ID,System User Created,Hidden,Linked Profile,Linked Ad Accs,Linked Pixels,Owned Pixels,Ad Accounts,hasToken',
+      'BM ID,BM Name,BM Status,Verification Status,Last Synced,System User ID,System User Created,Hidden,Linked Profile,Linked Ad Accs,Owned Pixels,Ad Accounts,hasToken',
   },
   adAccount: {
     table: 'ad_accounts',
@@ -52,7 +52,7 @@ export const KINDS: Record<Kind, KindMeta> = {
     idField: 'Ad Acc ID',
     syncedField: 'Last Synced',
     icon: CreditCard,
-    fields: 'Ad Acc ID,Ad Acc Name,Ad Acc Status,Disable Reason,Currency,Account Type,Timezone,Amount Spent,Last Synced,Hidden,Owner BM,Linked BM',
+    fields: 'Ad Acc ID,Ad Acc Name,Ad Acc Status,Disable Reason,Currency,Account Type,Timezone,Amount Spent,Last Synced,Hidden,Owner BM,Linked BM,Linked Pixels',
   },
   page: {
     table: 'pages',
@@ -72,18 +72,19 @@ export const KINDS: Record<Kind, KindMeta> = {
     idField: 'Pixel ID',
     syncedField: 'Last Synced',
     icon: Activity,
-    fields: 'Pixel ID,Pixel Name,Available,Last Fired Time,Creation Time,Last Synced,Hidden,Owner BM,Linked BMs',
+    fields: 'Pixel ID,Pixel Name,Available,Last Fired Time,Creation Time,Last Synced,Hidden,Owner BM,Linked Ad Accounts',
   },
 }
 
-// Which fields link one kind to another. Both the many-to-many link and the
-// owner link count, so nothing owned is missing from its business manager.
+// Which fields link one kind to another. An ad account is linked only to the
+// business managers a synced profile reaches it through, and a pixel to the ad
+// accounts that list it; the owner of either is shown on its row instead.
 const LINKS: Record<Kind, Partial<Record<Kind, string[]>>> = {
   profile: { bm: ['Linked BM'], page: ['Linked Pages'] },
-  bm: { profile: ['Linked Profile'], adAccount: ['Linked Ad Accs', 'Ad Accounts'], pixel: ['Linked Pixels', 'Owned Pixels'] },
-  adAccount: { bm: ['Owner BM', 'Linked BM'] },
+  bm: { profile: ['Linked Profile'], adAccount: ['Linked Ad Accs'] },
+  adAccount: { bm: ['Linked BM'], pixel: ['Linked Pixels'] },
   page: { profile: ['Linked Profiles'] },
-  pixel: { bm: ['Owner BM', 'Linked BMs'] },
+  pixel: { adAccount: ['Linked Ad Accounts'] },
 }
 
 export interface Item {
@@ -205,18 +206,58 @@ export function linked(data: Data, item: Item, kind: Kind): Item[] {
   return [...ids].flatMap((id) => data.byKey.get(itemKey(kind, id)) ?? []).sort((a, b) => a.name.localeCompare(b.name))
 }
 
+// How far down the chain each kind sits: page → profile → business manager → ad account → pixel
+export const LAYER: Record<Kind, number> = { page: 0, profile: 1, bm: 2, adAccount: 3, pixel: 4 }
+
+// Everything a record reaches through that chain, in both directions but never
+// doubling back: a profile reaches its pages, its business managers, every ad
+// account those hold and those accounts' pixels; a pixel reaches the ad accounts
+// using it, the business managers holding them, their profiles and pages. Includes the record.
+export function relatedKeys(data: Data, key: string): Set<string> {
+  const start = data.byKey.get(key)
+  const keys = new Set([key])
+  if (!start) return keys
+  for (const direction of [1, -1]) {
+    let frontier = [start]
+    while (frontier.length) {
+      const next: Item[] = []
+      for (const item of frontier) {
+        for (const kind of Object.keys(LINKS[item.kind]) as Kind[]) {
+          if (Math.sign(LAYER[kind] - LAYER[item.kind]) !== direction) continue
+          for (const other of linked(data, item, kind)) {
+            if (keys.has(other.key)) continue
+            keys.add(other.key)
+            next.push(other)
+          }
+        }
+      }
+      frontier = next
+    }
+  }
+  return keys
+}
+
+// the business manager that owns an ad account or pixel; none for a personal account or one not synced yet
+export function ownerOf(data: Data, item: Item): Item | undefined {
+  if (item.kind !== 'adAccount' && item.kind !== 'pixel') return undefined
+  const value = item.record.fields['Owner BM'] as string[] | string | undefined
+  const id = Array.isArray(value) ? value[0] : value
+  return id ? data.byKey.get(itemKey('bm', id)) : undefined
+}
+
 // the kinds an item of each kind links to, in the order the details panel lists them
 export const RELATED: Record<Kind, Kind[]> = {
   profile: ['bm', 'page'],
-  bm: ['profile', 'adAccount', 'pixel'],
-  adAccount: ['bm'],
+  bm: ['profile', 'adAccount'],
+  adAccount: ['bm', 'pixel'],
   page: ['profile'],
-  pixel: ['bm'],
+  pixel: ['adAccount'],
 }
 
 export interface BmNode {
   item: Item
   adAccounts: Item[]
+  // the pixels of those ad accounts
   pixels: Item[]
 }
 
@@ -234,12 +275,13 @@ export interface Tree {
 }
 
 // Profiles, their business managers and pages, and each business manager's ad
-// accounts and pixels. A search keeps a record that matches along with
+// accounts and the pixels those use. A search keeps a record that matches along with
 // everything under it, and the path down to any match further in. Whatever
 // sits under a hidden record is hidden with it.
-export function buildTree(data: Data, search: string, showHidden: boolean): Tree {
+export function buildTree(data: Data, search: string, showHidden: boolean, focus?: Set<string>): Tree {
   const words = searchWords(search)
-  const shown = (item: Item) => showHidden || !item.hidden
+  // while one record is focused, only it and what it is connected to are shown
+  const shown = (item: Item) => (showHidden || !item.hidden) && (!focus || focus.has(item.key))
   const hit = (item: Item) => words.every((word) => item.haystack.includes(word))
   // `all`: something above matched, so the whole list stays
   const leaves = (items: Item[], all: boolean) => items.filter((item) => shown(item) && (all || hit(item)))
@@ -247,7 +289,13 @@ export function buildTree(data: Data, search: string, showHidden: boolean): Tree
   const bmNodes = (bms: Item[], all: boolean) =>
     bms.filter(shown).flatMap((bm) => {
       const own = all || hit(bm)
-      const node: BmNode = { item: bm, adAccounts: leaves(linked(data, bm, 'adAccount'), own), pixels: leaves(linked(data, bm, 'pixel'), own) }
+      const accounts = linked(data, bm, 'adAccount').filter(shown)
+      const pixels = new globalThis.Map(accounts.flatMap((account) => linked(data, account, 'pixel')).map((pixel) => [pixel.key, pixel]))
+      const node: BmNode = {
+        item: bm,
+        adAccounts: leaves(accounts, own),
+        pixels: leaves([...pixels.values()].sort((a, b) => a.name.localeCompare(b.name)), own),
+      }
       return own || node.adAccounts.length || node.pixels.length ? [node] : []
     })
 
@@ -258,10 +306,16 @@ export function buildTree(data: Data, search: string, showHidden: boolean): Tree
   })
 
   const alone = (items: Item[], parent: Kind) => items.filter((item) => linked(data, item, parent).length === 0)
+  const owns = (bm: Item) =>
+    ['Ad Accounts', 'Owned Pixels'].some((field) => ((bm.record.fields[field] as string[] | undefined) ?? []).length > 0)
   const unlinked = {
-    bms: bmNodes(alone(data.bms, 'profile'), false),
+    // a business manager kept only to name an ad account's or pixel's owner is not listed on its own
+    bms: bmNodes(
+      alone(data.bms, 'profile').filter((bm) => linked(data, bm, 'adAccount').length > 0 || !owns(bm)),
+      false,
+    ),
     adAccounts: leaves(alone(data.adAccounts, 'bm'), false),
-    pixels: leaves(alone(data.pixels, 'bm'), false),
+    pixels: leaves(alone(data.pixels, 'adAccount'), false),
     pages: leaves(alone(data.pages, 'profile'), false),
   }
   const empty = profiles.length + unlinked.bms.length + unlinked.adAccounts.length + unlinked.pixels.length + unlinked.pages.length === 0

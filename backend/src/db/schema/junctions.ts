@@ -77,6 +77,21 @@ export const businessManagerPixels = sqliteTable(
   ],
 )
 
+// filled by the Facebook sync from each ad account's own pixel list; not an Airtable field
+export const adAccountPixels = sqliteTable(
+  'ad_account_pixels',
+  {
+    adAccountId: link('ad_account_id', () => adAccounts),
+    pixelId: link('pixel_id', () => pixels),
+    positionInAdAccount: position('position_in_ad_account'),
+    positionInPixel: position('position_in_pixel'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.adAccountId, t.pixelId] }),
+    index('idx_ad_account_pixels_pixel_id').on(t.pixelId),
+  ],
+)
+
 export const campaignVideos = sqliteTable(
   'campaign_videos',
   {

@@ -1,13 +1,18 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { matchesSearch } from '../../lib/search'
-import { KINDS, linked, statusTone, type Data, type Item, type Kind, type Tone } from './model'
+import { KINDS, LAYER, linked, ownerOf, statusTone, type Data, type Item, type Kind, type Tone } from './model'
+import { ItemMenu } from './ItemMenu'
 import { Badge } from './parts'
 
 interface Props {
   data: Data
   search: string
   showHidden: boolean
+  // the focused record and everything connected to it; the rest is not drawn
+  focus?: Set<string>
+  // the focused record
   selectedKey?: string
+  // a click on a card
   onSelect: (key: string) => void
 }
 
@@ -30,8 +35,7 @@ const EDGE_TONE: Record<Tone, string> = {
   neutral: 'border-l-neutral-300',
 }
 
-// How far down the chain each kind sits; a card's key starts with its kind (`profile:rec…`)
-const LAYER: Record<Kind, number> = { page: 0, profile: 1, bm: 2, adAccount: 3, pixel: 3 }
+// a card's key starts with its kind (`profile:rec…`)
 const layer = (key: string) => LAYER[key.slice(0, key.indexOf(':')) as Kind]
 
 const GROUP_TONE: Record<Kind, string> = {
@@ -42,10 +46,11 @@ const GROUP_TONE: Record<Kind, string> = {
   pixel: 'border-t-pink-500',
 }
 
-// The whole setup as one picture: ad accounts on the left, pixels on the right, and pages,
-// profiles and business managers down the middle, with a line for every link between them.
-// Pointing at a card picks out what it is connected to.
-export function Map({ data, search, showHidden, selectedKey, onSelect }: Props) {
+// The whole setup as one picture, read left to right: pages, profiles and business managers
+// down the first column, then ad accounts, then pixels, with a line for every link between them.
+// Pointing at a card picks out what it is connected to; clicking one leaves only that
+// (`focus`), and right-clicking one opens its menu.
+export function Map({ data, search, showHidden, focus: kept, selectedKey, onSelect }: Props) {
   const container = useRef<HTMLDivElement>(null)
   const cards = useRef(new globalThis.Map<string, HTMLElement>())
   const [lines, setLines] = useState<Line[]>([])
@@ -54,7 +59,8 @@ export function Map({ data, search, showHidden, selectedKey, onSelect }: Props) 
 
   const term = search.trim().toLowerCase()
   const { shown, edges } = useMemo(() => {
-    const visible = (items: Item[]) => items.filter((item) => (showHidden || !item.hidden) && matchesSearch(term, item.haystack))
+    const visible = (items: Item[]) =>
+      items.filter((item) => (showHidden || !item.hidden) && (!kept || kept.has(item.key)) && matchesSearch(term, item.haystack))
     const shown: Record<Kind, Item[]> = {
       adAccount: visible(data.adAccounts),
       page: visible(data.pages),
@@ -70,11 +76,13 @@ export function Map({ data, search, showHidden, selectedKey, onSelect }: Props) 
       for (const bm of linked(data, profile, 'bm')) link(profile, bm, 'down')
     }
     for (const bm of shown.bm) {
-      for (const account of linked(data, bm, 'adAccount')) link(account, bm, 'across')
-      for (const pixel of linked(data, bm, 'pixel')) link(bm, pixel, 'across')
+      for (const account of linked(data, bm, 'adAccount')) link(bm, account, 'across')
+    }
+    for (const account of shown.adAccount) {
+      for (const pixel of linked(data, account, 'pixel')) link(account, pixel, 'across')
     }
     return { shown, edges }
-  }, [data, term, showHidden])
+  }, [data, term, showHidden, kept])
 
   // The lines are drawn from where the cards actually ended up, so they are measured
   // after every layout and again whenever the picture changes size.
@@ -115,9 +123,7 @@ export function Map({ data, search, showHidden, selectedKey, onSelect }: Props) 
   // the card being pointed at, or failing that the one whose details are open
   const focus = pointed ?? selectedKey
   // Everything the focused card reaches through the chain page → profile → business manager →
-  // ad account or pixel, in both directions but never doubling back: a profile picks out its
-  // pages, its business managers and every ad account and pixel those hold; an ad account picks
-  // out the business managers holding it, the profiles with access to them, and their pages.
+  // ad account → pixel, in both directions but never doubling back (see relatedKeys).
   const related = useMemo(() => {
     if (!focus) return undefined
     const neighbours = new globalThis.Map<string, string[]>()
@@ -146,27 +152,35 @@ export function Map({ data, search, showHidden, selectedKey, onSelect }: Props) 
   function card(item: Item) {
     const Icon = KINDS[item.kind].icon
     const dimmed = related && !related.has(item.key)
+    const owner = ownerOf(data, item)
     return (
-      <button
-        key={item.key}
-        ref={(element) => {
-          if (element) cards.current.set(item.key, element)
-          else cards.current.delete(item.key)
-        }}
-        onClick={() => onSelect(item.key)}
-        onMouseEnter={() => setPointed(item.key)}
-        onMouseLeave={() => setPointed(undefined)}
-        onFocus={() => setPointed(item.key)}
-        onBlur={() => setPointed(undefined)}
-        aria-label={`${KINDS[item.kind].label} ${item.name}, open details`}
-        className={`flex w-32 flex-col items-center gap-1 rounded-md border border-l-4 border-neutral-200 bg-white px-2 py-2 text-center text-xs shadow-sm transition-opacity hover:border-neutral-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${EDGE_TONE[item.status ? statusTone(item.status) : 'neutral']} ${selectedKey === item.key ? 'ring-2 ring-blue-700' : ''} ${dimmed ? 'opacity-30' : ''} ${item.hidden ? 'border-dashed' : ''}`}
-      >
-        <Icon className="size-4 text-neutral-500" />
-        <span className="w-full truncate font-medium" title={item.name}>
-          {item.name}
-        </span>
-        {item.status && <Badge tone={statusTone(item.status)}>{item.status}</Badge>}
-      </button>
+      <ItemMenu key={item.key} item={item}>
+        <button
+          ref={(element) => {
+            if (element) cards.current.set(item.key, element)
+            else cards.current.delete(item.key)
+          }}
+          onClick={() => onSelect(item.key)}
+          onMouseEnter={() => setPointed(item.key)}
+          onMouseLeave={() => setPointed(undefined)}
+          onFocus={() => setPointed(item.key)}
+          onBlur={() => setPointed(undefined)}
+          aria-label={`${KINDS[item.kind].label} ${item.name}${owner ? `, owned by ${owner.name}` : ''}, show only what it is connected to`}
+          aria-pressed={selectedKey === item.key}
+          className={`flex w-32 flex-col items-center gap-1 rounded-md border border-l-4 border-neutral-200 bg-white px-2 py-2 text-center text-xs shadow-sm transition-opacity hover:border-neutral-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${EDGE_TONE[item.status ? statusTone(item.status) : 'neutral']} ${selectedKey === item.key ? 'ring-2 ring-blue-700' : ''} ${dimmed ? 'opacity-30' : ''} ${item.hidden ? 'border-dashed' : ''}`}
+        >
+          <Icon className="size-4 text-neutral-500" />
+          <span className="w-full truncate font-medium" title={item.name}>
+            {item.name}
+          </span>
+          {owner && (
+            <span className="w-full truncate text-[11px] text-neutral-500" title={`Owned by ${owner.name}`}>
+              owned by {owner.name}
+            </span>
+          )}
+          {item.status && <Badge tone={statusTone(item.status)}>{item.status}</Badge>}
+        </button>
+      </ItemMenu>
     )
   }
 
@@ -187,7 +201,7 @@ export function Map({ data, search, showHidden, selectedKey, onSelect }: Props) 
 
   return (
     <div className="overflow-x-auto rounded-lg border border-neutral-200 bg-neutral-50/60">
-      <div ref={container} className="relative grid min-w-[64rem] grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-24 p-6">
+      <div ref={container} className="relative grid min-w-[64rem] grid-cols-[minmax(0,1fr)_auto_auto] items-start gap-x-24 p-6">
         {/* the lines sit under the cards and take no clicks */}
         <svg width={size.width} height={size.height} className="pointer-events-none absolute top-0 left-0" aria-hidden>
           {lines.map((line) => {
@@ -205,12 +219,12 @@ export function Map({ data, search, showHidden, selectedKey, onSelect }: Props) 
           })}
         </svg>
 
-        <div className="relative">{group('adAccount', 'flex flex-col gap-2')}</div>
         <div className="relative flex flex-col items-center gap-14">
           {group('page', 'flex flex-wrap justify-center gap-2')}
           {group('profile', 'flex flex-wrap justify-center gap-2')}
           {group('bm', 'flex flex-col gap-2')}
         </div>
+        <div className="relative">{group('adAccount', 'flex flex-col gap-2')}</div>
         <div className="relative">{group('pixel', 'flex flex-col gap-2')}</div>
       </div>
     </div>

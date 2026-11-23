@@ -129,6 +129,9 @@ export const TABLES: TableMapping[] = [
       'SOP 7 BM Access': checkbox('sop_7_bm_access'),
       'SOP 8 Assets Assigned': checkbox('sop_8_assets_assigned'),
       'SOP 9 Page Access': checkbox('sop_9_page_access'),
+      'Received Locked At': text('received_locked_at'),
+      'FB Email Source': text('fb_email_source'),
+      'Mailbox Email': text('mailbox_email'),
       'SOP 7 Screenshot': attachment('sop_7_screenshot'),
       'SOP 8 Screenshot': attachment('sop_8_screenshot'),
       'SOP 9 Screenshot': attachment('sop_9_screenshot'),
@@ -182,6 +185,8 @@ export const TABLES: TableMapping[] = [
       Notes: ignored,
       'Owner BM': fk('owner_bm_id', 'business_managers'),
       'Linked BM': junction('business_manager_ad_accounts', 'ad_account_id', 'business_manager_id', 'business_managers', 'b'),
+      // D1 only, filled by the Facebook sync
+      'Linked Pixels': junction('ad_account_pixels', 'ad_account_id', 'pixel_id', 'pixels', 'a'),
     },
   },
   {
@@ -216,6 +221,8 @@ export const TABLES: TableMapping[] = [
       Hidden: checkbox('hidden'),
       'Owner BM': fk('owner_bm_id', 'business_managers'),
       'Linked BMs': junction('business_manager_pixels', 'pixel_id', 'business_manager_id', 'business_managers', 'b'),
+      // D1 only, filled by the Facebook sync
+      'Linked Ad Accounts': junction('ad_account_pixels', 'pixel_id', 'ad_account_id', 'ad_accounts', 'b'),
     },
   },
   {

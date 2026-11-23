@@ -2,11 +2,11 @@ import type { FieldMapping } from '@ops/shared'
 import { Router } from 'express'
 import { currentUser } from '../auth/session'
 import { getTable } from '../data/registry'
-import { appendLinkStatement } from '../data/write'
+import { appendLinkStatement, linkStatements } from '../data/write'
 import { auditStatement } from '../lib/audit'
 import { batch, IN_LIST, list, nowIso, rows, sql } from '../lib/d1'
 import { notFound } from '../lib/errors'
-import type { FbObject } from '../lib/facebook'
+import { FacebookClient, type FbObject } from '../lib/facebook'
 import { recordId } from '../lib/ids'
 import { withCredential } from './credentials'
 
@@ -17,9 +17,54 @@ const link = (table: string, field: string) => getTable(table).fields.get(field)
 
 // each link is added from the child's side, as the dashboard has always done
 const BM_PROFILES = link('business_managers', 'Linked Profile')
-const AD_ACCOUNT_BMS = link('ad_accounts', 'Linked BM')
-const PIXEL_BMS = link('pixels', 'Linked BMs')
 const PAGE_PROFILES = link('pages', 'Linked Profiles')
+// replaced whole from the business manager's side, since Facebook gives its full list
+const BM_AD_ACCOUNTS = link('business_managers', 'Linked Ad Accs')
+// replaced whole from the ad account's side, for the same reason
+const ACCOUNT_PIXELS = link('ad_accounts', 'Linked Pixels')
+
+const ACCOUNT_FIELDS = 'id,name,account_status,currency,amount_spent,timezone_name,business{id,name}'
+const PIXEL_FIELDS = 'id,name,last_fired_time,owner_business{id,name}'
+const fbAccountId = (account: FbObject) => String(account.id).replace(/^act_/, '')
+
+// A Business Manager's own ad accounts and the ones partners share with it, read
+// with the profile's token. A profile that may not see them, such as an employee
+// of the business, is retried with the business's system user token when one is stored.
+async function bmAccounts(client: FacebookClient, bmId: string) {
+  const read = (c: FacebookClient) =>
+    Promise.all([
+      c.list(`${bmId}/owned_ad_accounts`, { fields: ACCOUNT_FIELDS, limit: 200 }),
+      c.list(`${bmId}/client_ad_accounts`, { fields: ACCOUNT_FIELDS, limit: 200 }),
+    ])
+  try {
+    return await read(client)
+  } catch (error) {
+    const fallback = await systemUserClient(bmId)
+    if (!fallback) throw error
+    return await read(fallback)
+  }
+}
+
+// The pixels an ad account can use, owned or shared to it. An account the profile
+// cannot read itself is retried with the system user token of the business manager
+// that listed it, when one is stored.
+async function accountPixels(client: FacebookClient, fbAccount: string, listedBy: string | undefined) {
+  const read = (c: FacebookClient) => c.list(`act_${fbAccount}/adspixels`, { fields: PIXEL_FIELDS, limit: 100 })
+  try {
+    return await read(client)
+  } catch (error) {
+    const fallback = listedBy ? await systemUserClient(listedBy) : undefined
+    if (!fallback) throw error
+    return await read(fallback)
+  }
+}
+
+async function systemUserClient(bmId: string) {
+  const [row] = await rows(
+    sql(`SELECT system_user_token AS token FROM business_managers WHERE bm_id = ? AND system_user_token != '' LIMIT 1`, bmId),
+  )
+  return row?.token ? new FacebookClient(row.token as string) : undefined
+}
 
 const AD_ACCOUNT_STATUS: Record<number, string> = {
   1: 'ACTIVE',
@@ -51,8 +96,16 @@ async function recordIds(table: string, keyColumn: string, facebookIds: string[]
 
 // POST /profiles/{id}/sync
 // Reads the profile's business managers, ad accounts, pixels and pages from
-// Facebook and brings the four tables up to date. Names are set when a row is
-// created and left alone afterwards, since people rename them in the dashboard.
+// Facebook and brings the four tables up to date. Names follow Facebook: a
+// Business Manager, ad account or page renamed there is renamed here too.
+//
+// Each ad account gets its owner (owner_bm_id, empty for a personal account).
+// An ad account is linked only to the profile's own Business Managers that hold
+// it, owned or shared in by a partner; its owner is not linked unless the
+// profile belongs to it too.
+//
+// Pixels are read from every one of those ad accounts and linked to the ad
+// accounts that list them. Each pixel gets its owner the same way.
 syncRouter.post('/profiles/:id/sync', async (req, res) => {
   const profileId = req.params.id
   const [profile] = await rows(sql('SELECT id FROM profiles WHERE id = ?', profileId))
@@ -72,8 +125,11 @@ syncRouter.post('/profiles/:id/sync', async (req, res) => {
     }
 
     const me = await client.get('me', { fields: 'id,name' })
+    // a profile marked Banned or Inactive in the Profile Hub stays that way; a sync only confirms a working one
     await sql(
-      `UPDATE profiles SET profile_id = ?, profile_name = ?, profile_status = 'Active', token_valid = 1, updated_at = ? WHERE id = ?`,
+      `UPDATE profiles SET profile_id = ?, profile_name = ?, token_valid = 1, updated_at = ?,
+         profile_status = CASE WHEN profile_status IN ('Banned', 'Inactive') THEN profile_status ELSE 'Active' END
+       WHERE id = ?`,
       me.id,
       me.name,
       now,
@@ -81,29 +137,54 @@ syncRouter.post('/profiles/:id/sync', async (req, res) => {
     ).run()
     log.push({ message: `Connected as ${me.name}`, level: 'info' })
 
-    // ad accounts are read from the profile, not from each business manager:
-    // /{bm}/owned_ad_accounts fails for accounts the profile is not an admin of
+    // the accounts the profile can use, and each of its business managers' own and shared lists
     const [businesses, pages, accounts] = await Promise.all([
       client.list('me/businesses', { fields: 'id,name,verification_status,permitted_roles', limit: 100 }),
       client.list('me/accounts', { fields: 'id,name,is_published,fan_count,link', limit: 100 }),
-      client.list('me/adaccounts', {
-        fields: 'id,name,account_status,currency,amount_spent,timezone_name,business{id,name}',
-        limit: 200,
-      }),
+      client.list('me/adaccounts', { fields: ACCOUNT_FIELDS, limit: 200 }),
     ])
-    const pixelLists = await Promise.all(
-      accounts.map((account) =>
-        client
-          .list(`${account.id}/adspixels`, { fields: 'id,name,last_fired_time,owner_business{id,name}', limit: 100 })
-          // an account whose pixels cannot be read simply has none
-          .catch(() => [] as FbObject[]),
-      ),
+    // a business manager whose lists cannot be read keeps the links it had
+    const bmLists = (
+      await Promise.all(
+        businesses.map(async (business) => {
+          try {
+            const [owned, shared] = await bmAccounts(client, business.id)
+            return { business, owned, shared }
+          } catch (error) {
+            counts.errors++
+            log.push({ message: `${business.name}: could not read its ad accounts: ${(error as Error).message}`, level: 'error' })
+            return undefined
+          }
+        }),
+      )
+    ).filter((read) => read !== undefined)
+    // every ad account seen, once
+    const allAccounts = new Map<string, FbObject>()
+    for (const account of [...accounts, ...bmLists.flatMap((read) => [...read.owned, ...read.shared])]) {
+      if (!allAccounts.has(fbAccountId(account))) allAccounts.set(fbAccountId(account), account)
+    }
+    // the business manager that listed each account, whose system user token can read its pixels
+    const listedBy = new Map<string, string>()
+    for (const { business, owned, shared } of bmLists) {
+      for (const account of [...owned, ...shared]) if (!listedBy.has(fbAccountId(account))) listedBy.set(fbAccountId(account), business.id)
+    }
+    // `pixels` is undefined for an account whose list could not be read; it keeps the links it had
+    const pixelReads = await Promise.all(
+      [...allAccounts.keys()].map(async (fb) => {
+        try {
+          return { fb, pixels: await accountPixels(client, fb, listedBy.get(fb)) }
+        } catch {
+          return { fb, pixels: undefined }
+        }
+      }),
     )
+    const allPixels = new Map<string, FbObject>()
+    for (const { pixels } of pixelReads) for (const pixel of pixels ?? []) if (!allPixels.has(pixel.id)) allPixels.set(pixel.id, pixel)
 
     const bms = await recordIds('business_managers', 'bm_id', [
       ...businesses.map((b) => b.id as string),
-      ...accounts.flatMap((a) => (a.business?.id ? [a.business.id as string] : [])),
-      ...pixelLists.flat().flatMap((p) => (p.owner_business?.id ? [p.owner_business.id as string] : [])),
+      ...[...allAccounts.values()].flatMap((a) => (a.business?.id ? [a.business.id as string] : [])),
+      ...[...allPixels.values()].flatMap((p) => (p.owner_business?.id ? [p.owner_business.id as string] : [])),
     ])
 
     await step('Business Managers', async () => {
@@ -120,8 +201,8 @@ syncRouter.post('/profiles/:id/sync', async (req, res) => {
                 id, b.id, b.name, status, verification, now, now, now,
               )
             : sql(
-                'UPDATE business_managers SET bm_status = ?, verification_status = ?, last_synced = ?, updated_at = ? WHERE id = ?',
-                status, verification, now, now, id,
+                'UPDATE business_managers SET bm_name = ?, bm_status = ?, verification_status = ?, last_synced = ?, updated_at = ? WHERE id = ?',
+                b.name, status, verification, now, now, id,
               ),
           appendLinkStatement(BM_PROFILES, id, [profileId]),
         ]
@@ -131,66 +212,90 @@ syncRouter.post('/profiles/:id/sync', async (req, res) => {
       log.push({ message: `Found ${businesses.length} Business Manager(s)`, level: 'success' })
     })
 
-    const accountIds = await recordIds('ad_accounts', 'ad_acc_id', accounts.map((a) => String(a.id).replace(/^act_/, '')))
+    const accountIds = await recordIds('ad_accounts', 'ad_acc_id', [...allAccounts.keys()])
     await step('Ad Accounts', async () => {
-      const statements = accounts.flatMap((a) => {
-        const fb = String(a.id).replace(/^act_/, '')
+      // an owner the profile does not belong to is kept as a bare record, so the
+      // account or pixel can name it; it is not linked to the profile or marked synced
+      const owners = new Map<string, string>()
+      for (const a of allAccounts.values()) if (a.business?.id) owners.set(a.business.id, a.business.name ?? '')
+      for (const p of allPixels.values()) if (p.owner_business?.id) owners.set(p.owner_business.id, p.owner_business.name ?? '')
+      const ownerStatements = [...owners].flatMap(([bmId, name]) => {
+        if (businesses.some((b) => b.id === bmId)) return []
+        if (bms.isNew(bmId)) {
+          return [
+            sql(
+              'INSERT INTO business_managers (id, bm_id, bm_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
+              bms.idOf(bmId), bmId, name || null, now, now,
+            ),
+          ]
+        }
+        return name ? [sql('UPDATE business_managers SET bm_name = ?, updated_at = ? WHERE id = ?', name, now, bms.idOf(bmId))] : []
+      })
+
+      const accountStatements = [...allAccounts].map(([fb, a]) => {
         const fresh = accountIds.isNew(fb)
         const id = accountIds.idOf(fb)
         const status = AD_ACCOUNT_STATUS[a.account_status] ?? 'Unknown'
         const spent = a.amount_spent === undefined ? null : Number(a.amount_spent) / 100
-        const bm = bms.find(a.business?.id)
-        return [
-          fresh
-            ? sql(
-                `INSERT INTO ad_accounts (id, ad_acc_id, ad_acc_name, ad_acc_status, currency, amount_spent, timezone, last_synced, created_at, updated_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                id, fb, a.name, status, a.currency ?? null, spent, a.timezone_name ?? null, now, now, now,
-              )
-            : sql(
-                'UPDATE ad_accounts SET ad_acc_status = ?, currency = ?, amount_spent = ?, timezone = ?, last_synced = ?, updated_at = ? WHERE id = ?',
-                status, a.currency ?? null, spent, a.timezone_name ?? null, now, now, id,
-              ),
-          ...(bm ? [appendLinkStatement(AD_ACCOUNT_BMS, id, [bm])] : []),
-        ]
+        const owner = bms.find(a.business?.id) ?? null
+        return fresh
+          ? sql(
+              `INSERT INTO ad_accounts (id, ad_acc_id, ad_acc_name, ad_acc_status, currency, amount_spent, timezone, owner_bm_id, last_synced, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              id, fb, a.name, status, a.currency ?? null, spent, a.timezone_name ?? null, owner, now, now, now,
+            )
+          : sql(
+              `UPDATE ad_accounts SET ad_acc_name = ?, ad_acc_status = ?, currency = ?, amount_spent = ?, timezone = ?, owner_bm_id = ?,
+                 last_synced = ?, updated_at = ? WHERE id = ?`,
+              a.name, status, a.currency ?? null, spent, a.timezone_name ?? null, owner, now, now, id,
+            )
       })
+
+      // each business manager read is linked to exactly what Facebook lists for it
+      const linkLines = bmLists.flatMap(({ business, owned, shared }) =>
+        linkStatements(BM_AD_ACCOUNTS, bms.idOf(business.id), [...owned, ...shared].map((a) => accountIds.idOf(fbAccountId(a))), false),
+      )
+
+      const statements = [...ownerStatements, ...accountStatements, ...linkLines]
       if (statements.length) await batch(statements)
-      counts.adAccounts = accounts.length
-      log.push({ message: `Found ${accounts.length} Ad Account(s)`, level: 'success' })
+      counts.adAccounts = allAccounts.size
+      log.push({ message: `Found ${allAccounts.size} Ad Account(s), ${accounts.length} of them usable by this profile`, level: 'success' })
+      for (const { business, owned, shared } of bmLists) {
+        log.push({ message: `${business.name}: ${owned.length} owned, ${shared.length} shared by partners`, level: 'info' })
+      }
     })
 
     await step('Pixels', async () => {
-      // a pixel shared by several ad accounts is handled once
-      const pixels = new Map<string, { pixel: FbObject; accountBusiness: string | undefined }>()
-      pixelLists.forEach((found, i) => {
-        for (const pixel of found) {
-          if (!pixels.has(pixel.id)) pixels.set(pixel.id, { pixel, accountBusiness: accounts[i].business?.id })
-        }
-      })
-      const pixelIds = await recordIds('pixels', 'pixel_id', [...pixels.keys()])
-      const statements = [...pixels.values()].flatMap(({ pixel, accountBusiness }) => {
+      const pixelIds = await recordIds('pixels', 'pixel_id', [...allPixels.keys()])
+      const pixelStatements = [...allPixels.values()].map((pixel) => {
         const fresh = pixelIds.isNew(pixel.id)
         const id = pixelIds.idOf(pixel.id)
-        // its owner, else the business manager of the ad account it was found on
-        const bm = bms.find(pixel.owner_business?.id) ?? bms.find(accountBusiness)
+        // Facebook leaves the owner out when the profile may not see it; the one stored then stays
+        const owner = bms.find(pixel.owner_business?.id) ?? null
         const fired = isoTime(pixel.last_fired_time)
-        return [
-          fresh
-            ? sql(
-                `INSERT INTO pixels (id, pixel_id, pixel_name, last_fired_time, available, owner_bm_id, last_synced, created_at, updated_at)
-                 VALUES (?, ?, ?, ?, 'Yes', ?, ?, ?, ?)`,
-                id, pixel.id, pixel.name, fired, bm ?? null, now, now, now,
-              )
-            : sql(
-                `UPDATE pixels SET last_fired_time = ?, available = 'Yes', last_synced = ?, updated_at = ? WHERE id = ?`,
-                fired, now, now, id,
-              ),
-          ...(bm ? [appendLinkStatement(PIXEL_BMS, id, [bm])] : []),
-        ]
+        return fresh
+          ? sql(
+              `INSERT INTO pixels (id, pixel_id, pixel_name, last_fired_time, available, owner_bm_id, last_synced, created_at, updated_at)
+               VALUES (?, ?, ?, ?, 'Yes', ?, ?, ?, ?)`,
+              id, pixel.id, pixel.name ?? null, fired, owner, now, now, now,
+            )
+          : sql(
+              `UPDATE pixels SET pixel_name = coalesce(?, pixel_name), last_fired_time = ?, available = 'Yes',
+                 owner_bm_id = coalesce(?, owner_bm_id), last_synced = ?, updated_at = ? WHERE id = ?`,
+              pixel.name ?? null, fired, owner, now, now, id,
+            )
       })
+      // each ad account read is linked to exactly the pixels Facebook lists for it
+      const read = pixelReads.filter((r) => r.pixels !== undefined)
+      const linkLines = read.flatMap(({ fb, pixels }) =>
+        linkStatements(ACCOUNT_PIXELS, accountIds.idOf(fb), pixels!.map((p) => pixelIds.idOf(p.id)), false),
+      )
+      const statements = [...pixelStatements, ...linkLines]
       if (statements.length) await batch(statements)
-      counts.pixels = pixels.size
-      log.push({ message: `Found ${pixels.size} Pixel(s)`, level: 'success' })
+      counts.pixels = allPixels.size
+      log.push({ message: `Found ${allPixels.size} Pixel(s) on ${read.length} ad account(s)`, level: 'success' })
+      const unread = pixelReads.length - read.length
+      if (unread) log.push({ message: `The pixels of ${unread} ad account(s) could not be read; their links were kept`, level: 'info' })
     })
 
     await step('Pages', async () => {
@@ -207,8 +312,8 @@ syncRouter.post('/profiles/:id/sync', async (req, res) => {
                 id, p.id, p.name, published, p.fan_count ?? null, p.link ?? null, now, now, now,
               )
             : sql(
-                'UPDATE pages SET published = ?, fan_count = ?, page_link = ?, last_synced = ?, updated_at = ? WHERE id = ?',
-                published, p.fan_count ?? null, p.link ?? null, now, now, id,
+                'UPDATE pages SET page_name = ?, published = ?, fan_count = ?, page_link = ?, last_synced = ?, updated_at = ? WHERE id = ?',
+                p.name, published, p.fan_count ?? null, p.link ?? null, now, now, id,
               ),
           appendLinkStatement(PAGE_PROFILES, id, [profileId]),
         ]

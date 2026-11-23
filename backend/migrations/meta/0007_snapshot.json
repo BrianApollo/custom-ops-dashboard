@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "dabdf885-3b15-4114-a951-d1fef7dbf647",
+  "id": "06d25fa7-8e85-45c9-af24-7ac359049a98",
   "prevId": "3a51960b-effd-452e-a990-f204bf59dbcd",
   "tables": {
     "ad_accounts": {
@@ -2193,6 +2193,27 @@
           "autoincrement": false,
           "default": false
         },
+        "received_locked_at": {
+          "name": "received_locked_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "fb_email_source": {
+          "name": "fb_email_source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "mailbox_email": {
+          "name": "mailbox_email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "text",
@@ -3204,34 +3225,6 @@
         },
         "creative_link_updated_at": {
           "name": "creative_link_updated_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "score": {
-          "name": "score",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "score_notes": {
-          "name": "score_notes",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "score_status": {
-          "name": "score_status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "scored_at": {
-          "name": "scored_at",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
