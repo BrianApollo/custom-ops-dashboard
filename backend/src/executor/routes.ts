@@ -4,6 +4,7 @@ import { forbidden, invalid } from '../lib/errors'
 import { RECORD_ID } from '../lib/ids'
 import { isAdmin } from '../permissions'
 import { runScheduledActions } from './actions'
+import { startProfileJob } from './profiles'
 import { runScalingRules } from './rules'
 
 // Runs the nightly work on demand. `?dry=true` on the rule routes records what
@@ -29,4 +30,14 @@ executorRouter.post('/run-rules', async (req, res) => {
 executorRouter.post('/run-rules/:id', async (req, res) => {
   if (!RECORD_ID.test(req.params.id)) throw invalid('Not a record id', 'id')
   res.json(await runScalingRules({ ruleId: req.params.id, dryRun: dry(req.query.dry) }))
+})
+
+// the weekly profile sync and the monthly token refresh, started now; the
+// answer is the Workflow instance, which runs on after the request
+executorRouter.post('/run-profile-sync', async (_req, res) => {
+  res.json(await startProfileJob('sync', new Date(), true))
+})
+
+executorRouter.post('/run-token-refresh', async (_req, res) => {
+  res.json(await startProfileJob('refresh', new Date(), true))
 })

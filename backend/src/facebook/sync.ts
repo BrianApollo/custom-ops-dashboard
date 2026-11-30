@@ -107,11 +107,16 @@ async function recordIds(table: string, keyColumn: string, facebookIds: string[]
 // Pixels are read from every one of those ad accounts and linked to the ad
 // accounts that list them. Each pixel gets its owner the same way.
 syncRouter.post('/profiles/:id/sync', async (req, res) => {
-  const profileId = req.params.id
+  res.json(await syncProfile(req.params.id, currentUser(res).id))
+})
+
+// The sync itself, for the route above and the weekly job (src/executor/profiles.ts).
+// `actorId` is who the audit log records: the person, or null for the scheduled run.
+export async function syncProfile(profileId: string, actorId: string | null) {
   const [profile] = await rows(sql('SELECT id FROM profiles WHERE id = ?', profileId))
   if (!profile) throw notFound(`Profile ${profileId}`)
 
-  const result = await withCredential(`profile:${profileId}`, async ({ client }) => {
+  return withCredential(`profile:${profileId}`, async ({ client }) => {
     const now = nowIso()
     const counts = { bms: 0, pages: 0, adAccounts: 0, pixels: 0, errors: 0 }
     const log: { message: string; level: 'info' | 'success' | 'error' }[] = []
@@ -325,7 +330,7 @@ syncRouter.post('/profiles/:id/sync', async (req, res) => {
 
     await batch([
       sql('UPDATE profiles SET last_sync = ?, updated_at = ? WHERE id = ?', now, now, profileId),
-      auditStatement(now, currentUser(res).id, 'facebook_sync', 'profiles', profileId, counts),
+      auditStatement(now, actorId, 'facebook_sync', 'profiles', profileId, counts),
     ])
     log.push({
       message: counts.errors ? `Sync finished with ${counts.errors} error(s)` : 'Sync complete',
@@ -333,5 +338,4 @@ syncRouter.post('/profiles/:id/sync', async (req, res) => {
     })
     return { counts, log }
   })
-  res.json(result)
-})
+}

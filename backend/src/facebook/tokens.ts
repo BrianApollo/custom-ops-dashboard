@@ -3,7 +3,7 @@ import { currentUser } from '../auth/session'
 import { auditStatement } from '../lib/audit'
 import { batch, nowIso, rows, sql } from '../lib/d1'
 import { ApiError, invalid, notFound } from '../lib/errors'
-import { exchangeCode, exchangeToken, FacebookClient, facebookConfig, type FbObject, inspectToken } from '../lib/facebook'
+import { exchangeCode, exchangeToken, FacebookClient, facebookConfig, type FbObject, inspectToken, TOKEN_INVALID } from '../lib/facebook'
 import { recordId } from '../lib/ids'
 
 // Connecting a Facebook login and looking after the stored tokens. A token
@@ -182,21 +182,43 @@ tokensRouter.post('/profiles/:id/token/validate', async (req, res) => {
 
 // Trades the stored token for a fresh long-lived one
 tokensRouter.post('/profiles/:id/token/refresh', async (req, res) => {
-  const { token, expiresIn } = await exchangeToken(await storedToken('profiles', req.params.id))
-  const expiresOn = day(Date.now() + expiresIn * 1000)
+  res.json(await refreshProfileToken(req.params.id, currentUser(res).id))
+})
+
+// For the route above and the monthly job (src/executor/profiles.ts). The new
+// token is inspected, and the date stored is the earlier of the two Facebook
+// gives: when the token itself expires, and when its access to data does (90
+// days after the person last logged in to the app, which an exchange does not
+// move). A token Facebook rejects is marked invalid.
+export async function refreshProfileToken(profileId: string, actorId: string | null) {
+  let exchanged: Awaited<ReturnType<typeof exchangeToken>>
+  try {
+    exchanged = await exchangeToken(await storedToken('profiles', profileId))
+  } catch (error) {
+    if (error instanceof ApiError && error.code === TOKEN_INVALID) {
+      await sql('UPDATE profiles SET token_valid = 0, updated_at = ? WHERE id = ?', nowIso(), profileId).run()
+    }
+    throw error
+  }
+  const { token, expiresIn } = exchanged
+  const info = await inspectToken(token)
+  const ends = [info.expiresAt, info.dataAccessExpiresAt].flatMap((at) => (at ? [at * 1000] : []))
+  const endsAt = ends.length ? Math.min(...ends) : Date.now() + expiresIn * 1000
+  const expiresOn = day(endsAt)
   const now = nowIso()
   await batch([
     sql(
-      'UPDATE profiles SET permanent_token = ?, permanent_token_end_date = ?, token_valid = 1, updated_at = ? WHERE id = ?',
+      'UPDATE profiles SET permanent_token = ?, permanent_token_end_date = ?, token_valid = ?, updated_at = ? WHERE id = ?',
       token,
       expiresOn,
+      info.isValid ? 1 : 0,
       now,
-      req.params.id,
+      profileId,
     ),
-    auditStatement(now, currentUser(res).id, 'facebook_token_refresh', 'profiles', req.params.id),
+    auditStatement(now, actorId, 'facebook_token_refresh', 'profiles', profileId, { expiresOn }),
   ])
-  res.json({ expiresOn, daysLeft: Math.floor((expiresIn * 1000) / DAY_MS) })
-})
+  return { expiresOn, daysLeft: Math.floor((endsAt - Date.now()) / DAY_MS), isValid: info.isValid }
+}
 
 // Asks Facebook who the token belongs to. Writes nothing.
 tokensRouter.get('/profiles/:id/token/check', async (req, res) => {

@@ -1,6 +1,6 @@
-import { KeyRound, LogIn, RefreshCw, Search, X } from 'lucide-react'
+import { KeyRound, LogIn, RefreshCcw, RefreshCw, Search, X } from 'lucide-react'
 import { Label, Switch, ToggleGroup } from 'radix-ui'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAuth } from '../auth'
 import { DetailsPanel } from '../components/infrastructure/DetailsPanel'
 import { ItemActionsProvider, type ItemActions } from '../components/infrastructure/ItemMenu'
@@ -21,6 +21,30 @@ const LISTS: { kind: Kind; list: 'profiles' | 'bms' | 'adAccounts' | 'pages' | '
 ]
 
 const VIEW_KEY = 'ops.infrastructure.view'
+
+interface SyncCounts {
+  bms: number
+  pages: number
+  adAccounts: number
+  pixels: number
+  errors: number
+}
+
+// one profile's outcome in a Sync all run
+interface SyncAllResult {
+  key: string
+  name: string
+  ok: boolean
+  detail: string
+}
+
+interface SyncAllState {
+  total: number
+  results: SyncAllResult[]
+  // the profile being synced now; empty once the run has ended
+  current?: string
+  stopped?: boolean
+}
 
 // The Facebook routes and these tables answer admins only, so nobody else is shown the page
 export function Infrastructure() {
@@ -57,6 +81,9 @@ function AdminInfrastructure() {
   const [connected, setConnected] = useState<{ result?: ConnectResult; error?: string }>()
   const [connectingSystemUser, setConnectingSystemUser] = useState(false)
   const [systemUser, setSystemUser] = useState<{ result?: SystemUserConnectResult; error?: string }>()
+  const [syncAll, setSyncAll] = useState<SyncAllState>()
+  const stopSyncAll = useRef(false)
+  const syncingAll = syncAll?.current !== undefined
 
   const focused = focusKey ? data?.byKey.get(focusKey) : undefined
   const focus = useMemo(() => (data && focused ? relatedKeys(data, focused.key) : undefined), [data, focused])
@@ -144,6 +171,36 @@ function AdminInfrastructure() {
     }
   }
 
+  // Syncs every profile with a token, one after another, as the Sync button in
+  // the sidebar does. Stop lets the profile being synced finish and ends there.
+  async function runSyncAll() {
+    if (!data || syncingAll) return
+    const profiles = data.profiles.filter((profile) => profile.record.fields.hasToken)
+    stopSyncAll.current = false
+    const results: SyncAllResult[] = []
+    for (const profile of profiles) {
+      if (stopSyncAll.current) break
+      setSyncAll({ total: profiles.length, results: [...results], current: profile.name })
+      try {
+        const { counts } = await api<{ counts: SyncCounts }>(`/facebook/profiles/${profile.id}/sync`, { method: 'POST' })
+        results.push({
+          key: profile.key,
+          name: profile.name,
+          ok: counts.errors === 0,
+          detail: `${counts.bms} BMs, ${counts.adAccounts} ad accounts, ${counts.pixels} pixels, ${counts.pages} pages${counts.errors ? `, ${counts.errors} error(s): open the profile and sync it to see them` : ''}`,
+        })
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          expire()
+          return
+        }
+        results.push({ key: profile.key, name: profile.name, ok: false, detail: (err as Error).message })
+      }
+    }
+    setSyncAll({ total: profiles.length, results, stopped: stopSyncAll.current })
+    reload()
+  }
+
   return (
     <ItemActionsProvider value={actions}>
       {/* on wide screens the page makes room for the sidebar instead of sitting under it */}
@@ -159,6 +216,19 @@ function AdminInfrastructure() {
                 <RefreshCw className={`size-4 ${loading ? 'animate-spin' : ''}`} />
               </button>
             </Tip>
+            {syncingAll ? (
+              <button onClick={() => (stopSyncAll.current = true)} className={button.secondary}>
+                <X className="size-4" />
+                Stop after this profile
+              </button>
+            ) : (
+              <Tip label="Sync every profile that has a token from Facebook, one at a time">
+                <button onClick={runSyncAll} disabled={!data} className={button.secondary}>
+                  <RefreshCcw className="size-4" />
+                  Sync all
+                </button>
+              </Tip>
+            )}
             <Tip label={facebook.problem ?? 'Sign in to Facebook to add a profile or renew its token'}>
               <button onClick={connectFromPage} disabled={!facebook.ready || connecting} className={button.primary}>
                 <LogIn className="size-4" />
@@ -205,6 +275,42 @@ function AdminInfrastructure() {
           {systemUser.result.created ? 'A new Business Manager was created. ' : ''}
           {systemUser.result.tokenExpiresOn ? `The token expires on ${systemUser.result.tokenExpiresOn}.` : 'The token never expires.'}
         </p>
+      )}
+
+      {syncAll && (
+        <section
+          role="status"
+          aria-label="Sync all"
+          className={`mt-3 rounded-md px-3 py-2 text-sm ${
+            syncingAll ? 'bg-blue-50 text-blue-900' : syncAll.results.every((r) => r.ok) ? 'bg-emerald-50 text-emerald-900' : 'bg-amber-50 text-amber-900'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <p className="font-medium">
+              {syncingAll
+                ? `Syncing ${syncAll.current} (${syncAll.results.length + 1} of ${syncAll.total})…`
+                : syncAll.total === 0
+                  ? 'No profile has a token to sync with.'
+                  : `${syncAll.stopped ? 'Stopped' : 'Done'}: ${syncAll.results.filter((r) => r.ok).length} of ${syncAll.results.length} profile(s) synced without errors${
+                      syncAll.stopped ? `, ${syncAll.total - syncAll.results.length} not synced` : ''
+                    }.`}
+            </p>
+            {!syncingAll && (
+              <button onClick={() => setSyncAll(undefined)} aria-label="Dismiss" className={button.icon}>
+                <X className="size-4" />
+              </button>
+            )}
+          </div>
+          {syncAll.results.length > 0 && (
+            <ul className="mt-1 space-y-0.5 text-xs">
+              {syncAll.results.map((result) => (
+                <li key={result.key} className={result.ok ? '' : 'font-medium text-red-800'}>
+                  {result.ok ? '✓' : '✗'} {result.name}: {result.detail}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       )}
 
       {data && <MasterProfile data={data} onChanged={reload} onSelect={actions.openDetails} />}

@@ -6,9 +6,12 @@
   "compatibility_flags": ["nodejs_compat"],
   // run the Worker next to the database instead of next to the visitor
   "placement": { "mode": "smart" },
-  // scheduled actions and scaling rules (src/executor). 17:00 UTC is midnight
-  // in Asia/Bangkok; move it if TEAM_TIME_ZONE changes
-  "triggers": { "crons": ["0 17 * * *"] },
+  // Times are UTC; Asia/Bangkok is 7 hours ahead. Move them if TEAM_TIME_ZONE changes.
+  //   0 17 * * *   midnight daily: scheduled actions and scaling rules (src/executor)
+  //   0 1 * * 1    08:00 Monday: sync every profile with a token (src/executor/profiles.ts)
+  //   30 0 1 * *   07:30 on the 1st: refresh every profile token, before a Monday sync
+  // src/executor/profiles.ts names the last two; keep them the same there
+  "triggers": { "crons": ["0 17 * * *", "0 1 * * 1", "30 0 1 * *"] },
   // the dashboard, built from frontend/. Cloudflare serves the files itself;
   // only the paths below reach the Worker, and any other unknown path gets
   // index.html so client-side routes survive a reload
@@ -40,6 +43,12 @@
       "name": "ops-dashboard-video-check",
       "binding": "VIDEO_CHECK",
       "class_name": "VideoCheckWorkflow"
+    },
+    // the weekly profile sync and monthly token refresh (src/executor/profiles.ts)
+    {
+      "name": "ops-dashboard-profile-jobs",
+      "binding": "PROFILE_JOBS",
+      "class_name": "ProfileJobWorkflow"
     }
   ],
   "r2_buckets": [
