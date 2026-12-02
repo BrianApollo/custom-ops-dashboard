@@ -447,12 +447,13 @@ function Details({ item, data, onClose, onSelect, onChanged, facebook, connect, 
                 </Tip>
               </div>
               <div>
-                <Tip label={facebook.problem ?? 'Opens Facebook’s login window'}>
-                  {action('connect', 'Connect Facebook login', 'Waiting for Facebook…', <LogIn className="size-4" />, connectLogin, !facebook.ready)}
+                <Tip label={facebook.problem ?? 'Only from inside this profile’s AdsPower browser'}>
+                  {action('connect', 'Add Profile Token', 'Waiting for Facebook…', <LogIn className="size-4" />, connectLogin, !facebook.ready)}
                 </Tip>
-                <p className="mt-1.5 text-xs text-neutral-500">
-                  Sign in to Facebook as this person. The new token is stored on the profile whose Facebook id or name matches the login.
+                <p className="mt-1.5 text-xs font-medium text-amber-800">
+                  Only press this inside the profile’s own AdsPower browser. From any other browser the token of whoever is logged in there gets stored instead.
                 </p>
+                <p className="mt-1 text-xs text-neutral-500">The new token is stored on the profile whose Facebook id or name matches the login.</p>
               </div>
             </Section>
 

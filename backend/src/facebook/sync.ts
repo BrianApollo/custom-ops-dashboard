@@ -24,7 +24,7 @@ const BM_AD_ACCOUNTS = link('business_managers', 'Linked Ad Accs')
 const ACCOUNT_PIXELS = link('ad_accounts', 'Linked Pixels')
 
 const ACCOUNT_FIELDS = 'id,name,account_status,currency,amount_spent,timezone_name,business{id,name}'
-const PIXEL_FIELDS = 'id,name,last_fired_time,owner_business{id,name}'
+const PIXEL_FIELDS = 'id,name,last_fired_time,is_unavailable,owner_business{id,name}'
 const fbAccountId = (account: FbObject) => String(account.id).replace(/^act_/, '')
 
 // A Business Manager's own ad accounts and the ones partners share with it, read
@@ -116,6 +116,26 @@ export async function syncProfile(profileId: string, actorId: string | null) {
   const [profile] = await rows(sql('SELECT id FROM profiles WHERE id = ?', profileId))
   if (!profile) throw notFound(`Profile ${profileId}`)
 
+  try {
+    return await syncWithToken(profileId, actorId)
+  } catch (error) {
+    // Facebook did not answer this profile's token: staff check the profile by hand (Infrastructure page)
+    await markProfileCheck(profileId)
+    throw error
+  }
+}
+
+// A profile whose token stops working goes to Check, unless it is already known dead
+export async function markProfileCheck(profileId: string) {
+  await sql(
+    `UPDATE profiles SET profile_status = CASE WHEN profile_status IN ('Banned', 'Inactive') THEN profile_status ELSE 'Check' END, updated_at = ?
+     WHERE id = ?`,
+    nowIso(),
+    profileId,
+  ).run()
+}
+
+async function syncWithToken(profileId: string, actorId: string | null) {
   return withCredential(`profile:${profileId}`, async ({ client }) => {
     const now = nowIso()
     const counts = { bms: 0, pages: 0, adAccounts: 0, pixels: 0, errors: 0 }
@@ -278,16 +298,18 @@ export async function syncProfile(profileId: string, actorId: string | null) {
         // Facebook leaves the owner out when the profile may not see it; the one stored then stays
         const owner = bms.find(pixel.owner_business?.id) ?? null
         const fired = isoTime(pixel.last_fired_time)
+        // Facebook's own flag: a pixel it will no longer let ads use
+        const available = pixel.is_unavailable ? 'No' : 'Yes'
         return fresh
           ? sql(
               `INSERT INTO pixels (id, pixel_id, pixel_name, last_fired_time, available, owner_bm_id, last_synced, created_at, updated_at)
-               VALUES (?, ?, ?, ?, 'Yes', ?, ?, ?, ?)`,
-              id, pixel.id, pixel.name ?? null, fired, owner, now, now, now,
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              id, pixel.id, pixel.name ?? null, fired, available, owner, now, now, now,
             )
           : sql(
-              `UPDATE pixels SET pixel_name = coalesce(?, pixel_name), last_fired_time = ?, available = 'Yes',
+              `UPDATE pixels SET pixel_name = coalesce(?, pixel_name), last_fired_time = ?, available = ?,
                  owner_bm_id = coalesce(?, owner_bm_id), last_synced = ?, updated_at = ? WHERE id = ?`,
-              pixel.name ?? null, fired, owner, now, now, id,
+              pixel.name ?? null, fired, available, owner, now, now, id,
             )
       })
       // each ad account read is linked to exactly the pixels Facebook lists for it

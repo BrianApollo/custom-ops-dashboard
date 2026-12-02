@@ -71,6 +71,13 @@
       "when": 1795402656705,
       "tag": "0009_ad_account_pixels",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1796500000000,
+      "tag": "0010_bm_manual_status",
+      "breakpoints": true
     }
   ]
 }

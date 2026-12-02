@@ -11,7 +11,7 @@
   //   0 1 * * 1    08:00 Monday: sync every profile with a token (src/executor/profiles.ts)
   //   30 0 1 * *   07:30 on the 1st: refresh every profile token, before a Monday sync
   // src/executor/profiles.ts names the last two; keep them the same there
-  "triggers": { "crons": ["0 17 * * *", "0 1 * * 1", "30 0 1 * *"] },
+  "triggers": { "crons": ["0 17 * * *", "0 1 * * 1", "30 0 1,11,21 * *"] },
   // the dashboard, built from frontend/. Cloudflare serves the files itself;
   // only the paths below reach the Worker, and any other unknown path gets
   // index.html so client-side routes survive a reload

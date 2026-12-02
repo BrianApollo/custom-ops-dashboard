@@ -94,6 +94,8 @@ export const businessManagers = sqliteTable(
     bmName: text('bm_name'),
     bmStatus: text('bm_status'),
     verificationStatus: text('verification_status'),
+    // Alive / Dead, set by hand on the Infrastructure page: Facebook does not say whether a business is restricted
+    manualStatus: text('manual_status'),
     // Facebook's creation time, not the row's
     bmCreatedTime: text('bm_created_time'),
     lastSynced: text('last_synced'),

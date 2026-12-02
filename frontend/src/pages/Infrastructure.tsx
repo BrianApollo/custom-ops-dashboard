@@ -1,4 +1,4 @@
-import { KeyRound, LogIn, RefreshCcw, RefreshCw, Search, X } from 'lucide-react'
+import { KeyRound, LogIn, RefreshCcw, RefreshCw, Search, TriangleAlert, X } from 'lucide-react'
 import { Label, Switch, ToggleGroup } from 'radix-ui'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAuth } from '../auth'
@@ -7,7 +7,7 @@ import { ItemActionsProvider, type ItemActions } from '../components/infrastruct
 import { useFacebookLogin, type ConnectResult, type SystemUserConnectResult } from '../components/infrastructure/facebookLogin'
 import { Map as InfrastructureMap } from '../components/infrastructure/Map'
 import { MasterProfile } from '../components/infrastructure/MasterProfile'
-import { buildTree, itemKey, KINDS, relatedKeys, useInfrastructure, type Item, type Kind } from '../components/infrastructure/model'
+import { buildTree, isLive, itemKey, KINDS, relatedKeys, useInfrastructure, type Item, type Kind } from '../components/infrastructure/model'
 import { Tree } from '../components/infrastructure/Tree'
 import { button, Tip } from '../components/ui'
 import { api, ApiError } from '../lib/api'
@@ -67,7 +67,10 @@ function AdminInfrastructure() {
   const { data, error, loading, reload } = useInfrastructure()
   const facebook = useFacebookLogin()
   const [search, setSearch] = useState('')
-  const [showHidden, setShowHidden] = useState(false)
+  // customer service only cares what is live: dead profiles, disabled ad accounts and hidden records are behind this
+  const [showAll, setShowAll] = useState(false)
+  // the token buttons only make sense inside the profile's AdsPower browser; a click asks first
+  const [adsPowerAsk, setAdsPowerAsk] = useState<'profile' | 'bm'>()
   // the picture of everything and its links, or the nested list; the choice is remembered
   const [view, setView] = useState(() => (localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'map'))
   // a click focuses a record: only it and what it is connected to stay on screen
@@ -87,7 +90,7 @@ function AdminInfrastructure() {
 
   const focused = focusKey ? data?.byKey.get(focusKey) : undefined
   const focus = useMemo(() => (data && focused ? relatedKeys(data, focused.key) : undefined), [data, focused])
-  const tree = useMemo(() => data && buildTree(data, search, showHidden, focus), [data, search, showHidden, focus])
+  const tree = useMemo(() => data && buildTree(data, search, showAll, focus), [data, search, showAll, focus])
   // Clicking the focused record again shows everything again. While the sidebar is
   // open, it follows the click and shows the record clicked.
   const toggleFocus = (key: string) => {
@@ -124,8 +127,19 @@ function AdminInfrastructure() {
           else setActionError(`Could not ${item.hidden ? 'unhide' : 'hide'} ${item.name}: ${(err as Error).message}`)
         })
     },
+    setField: (item: Item, field: string, value: string) => {
+      setActionError(undefined)
+      api(`/data/${KINDS[item.kind].table}/${item.id}`, { method: 'PATCH', body: { fields: { [field]: value } } })
+        .then(reload)
+        .catch((err: unknown) => {
+          if (err instanceof ApiError && err.status === 401) expire()
+          else setActionError(`Could not change ${item.name}: ${(err as Error).message}`)
+        })
+    },
   }
-  const hiddenCount = data ? LISTS.reduce((sum, { list }) => sum + data[list].filter((item) => item.hidden).length, 0) : 0
+  const hiddenCount = data ? LISTS.reduce((sum, { list }) => sum + data[list].filter((item) => item.hidden || !isLive(item)).length, 0) : 0
+  const liveProfiles = data ? data.profiles.filter((item) => !item.hidden && isLive(item)).length : 0
+  const liveAdAccounts = data ? data.adAccounts.filter((item) => !item.hidden && isLive(item)).length : 0
 
   // The login popup, then the server swaps the short-lived token for a stored
   // long-lived one. Facebook decides who logged in, so the server picks the profile.
@@ -229,22 +243,54 @@ function AdminInfrastructure() {
                 </button>
               </Tip>
             )}
-            <Tip label={facebook.problem ?? 'Sign in to Facebook to add a profile or renew its token'}>
-              <button onClick={connectFromPage} disabled={!facebook.ready || connecting} className={button.primary}>
+            <Tip label={facebook.problem ?? 'AdsPower only: sign in as the profile to store or renew its token'}>
+              <button onClick={() => setAdsPowerAsk('profile')} disabled={!facebook.ready || connecting || connectingSystemUser} className={button.primary}>
                 <LogIn className="size-4" />
-                {connecting ? 'Waiting for Facebook…' : 'Connect Facebook'}
+                {connecting ? 'Waiting for Facebook…' : 'Add Profile Token'}
               </button>
             </Tip>
             {facebook.systemUserReady && (
-              <Tip label="Sign in as an admin of a business portfolio to store its system user token on that Business Manager">
-                <button onClick={connectSystemUserFromPage} disabled={connecting || connectingSystemUser} className={button.secondary}>
+              <Tip label="AdsPower only: sign in as an admin of the business portfolio to store its system user token on that Business Manager">
+                <button onClick={() => setAdsPowerAsk('bm')} disabled={connecting || connectingSystemUser} className={button.secondary}>
                   <KeyRound className="size-4" />
-                  {connectingSystemUser ? 'Waiting for Facebook…' : 'Connect system user'}
+                  {connectingSystemUser ? 'Waiting for Facebook…' : 'Add BM Token'}
                 </button>
               </Tip>
             )}
           </div>
       </div>
+
+      <p className="mt-3 flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+        <TriangleAlert className="mt-0.5 size-4 shrink-0" />
+        <span>
+          <strong className="font-semibold">Add Profile Token and Add BM Token are for the AdsPower browser only.</strong> Open the profile in AdsPower, open
+          this page there, then press the button. Pressed from any other browser, the token of whoever is logged in to Facebook there is stored on the wrong
+          profile.
+        </span>
+      </p>
+
+      {adsPowerAsk && (
+        <div role="alertdialog" aria-label="AdsPower check" className="mt-3 flex flex-wrap items-center gap-3 rounded-md border border-amber-400 bg-white px-3 py-3 text-sm shadow-sm">
+          <TriangleAlert className="size-5 shrink-0 text-amber-600" />
+          <span className="flex-1">
+            Are you inside the {adsPowerAsk === 'profile' ? 'profile’s' : 'business admin’s'} <strong className="font-semibold">AdsPower browser</strong> right now?
+            If not, press Cancel and open this page in AdsPower first.
+          </span>
+          <button onClick={() => setAdsPowerAsk(undefined)} className={button.secondary}>
+            Cancel
+          </button>
+          <button
+            onClick={() => {
+              const which = adsPowerAsk
+              setAdsPowerAsk(undefined)
+              void (which === 'profile' ? connectFromPage() : connectSystemUserFromPage())
+            }}
+            className={button.primary}
+          >
+            Yes, I am in AdsPower
+          </button>
+        </div>
+      )}
 
       {facebook.problem && (
         <p role="status" className="mt-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
@@ -330,14 +376,14 @@ function AdminInfrastructure() {
         <div className="flex items-center gap-2">
           <Switch.Root
             id="infra-show-hidden"
-            checked={showHidden}
-            onCheckedChange={setShowHidden}
+            checked={showAll}
+            onCheckedChange={setShowAll}
             className="relative h-5 w-9 shrink-0 rounded-full bg-neutral-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 data-[state=checked]:bg-blue-700"
           >
             <Switch.Thumb className="block size-4 translate-x-0.5 rounded-full bg-white shadow transition-transform data-[state=checked]:translate-x-4.5" />
           </Switch.Root>
           <Label.Root htmlFor="infra-show-hidden" className="text-sm">
-            Show hidden{hiddenCount ? ` (${hiddenCount})` : ''}
+            Show all{hiddenCount ? ` (${hiddenCount} dead, disabled or hidden)` : ''}
           </Label.Root>
         </div>
         <ToggleGroup.Root
@@ -388,7 +434,9 @@ function AdminInfrastructure() {
 
       {data && (
         <p className="mt-4 text-sm text-neutral-600" aria-live="polite">
-          {LISTS.map(({ kind, list }) => `${data[list].length.toLocaleString()} ${KINDS[kind].plural.toLowerCase()}`).join(' · ')}
+          <strong className="font-semibold text-neutral-900">{liveProfiles.toLocaleString()}</strong> live profiles ·{' '}
+          <strong className="font-semibold text-neutral-900">{liveAdAccounts.toLocaleString()}</strong> live ad accounts
+          {showAll && ` · showing everything: ${LISTS.map(({ kind, list }) => `${data[list].length.toLocaleString()} ${KINDS[kind].plural.toLowerCase()}`).join(', ')}`}
         </p>
       )}
 
@@ -406,12 +454,12 @@ function AdminInfrastructure() {
           <p className="rounded-lg border border-dashed border-neutral-300 px-4 py-10 text-center text-sm text-neutral-500">
             {search.trim()
               ? 'Nothing matches the search.'
-              : hiddenCount && !showHidden
-                ? 'Everything is hidden. Turn on “Show hidden” to see it.'
-                : 'No profiles yet. Connect a Facebook login to add the first one.'}
+              : hiddenCount && !showAll
+                ? 'Nothing is live. Turn on “Show all” to see dead, disabled and hidden records.'
+                : 'No profiles yet. Open AdsPower and press Add Profile Token to add the first one.'}
           </p>
         ) : view === 'map' ? (
-          <InfrastructureMap data={data} search={search} showHidden={showHidden} focus={focus} selectedKey={focusKey} onSelect={toggleFocus} />
+          <InfrastructureMap data={data} search={search} showAll={showAll} focus={focus} selectedKey={focusKey} onSelect={toggleFocus} />
         ) : (
           <Tree data={data} tree={tree} selectedKey={focusKey} onSelect={toggleFocus} searching={search.trim() !== ''} />
         )}

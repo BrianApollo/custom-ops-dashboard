@@ -152,6 +152,7 @@ export const TABLES: TableMapping[] = [
       'BM Name': text('bm_name'),
       'BM Status': text('bm_status'),
       'Verification Status': text('verification_status'),
+      'Manual Status': text('manual_status'),
       'Created Time': text('bm_created_time'),
       'Last Synced': text('last_synced'),
       'System User ID': text('system_user_id'),

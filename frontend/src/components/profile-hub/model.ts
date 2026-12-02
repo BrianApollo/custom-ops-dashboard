@@ -114,7 +114,7 @@ export function stateOf(record: ApiRecord): State {
   return done < total ? 'rotating' : 'rotated'
 }
 
-export const STATUSES = ['Active', 'Inactive', 'Banned']
+export const STATUSES = ['Active', 'Check', 'Inactive', 'Banned']
 
 // No name is invented: sync fills it from Facebook. Until then the email name or the UID stands in.
 export const uidOf = (record: ApiRecord) => text(record, F.fbUid) || text(record, F.uid) || text(record, F.profileId)

@@ -1,3 +1,4 @@
+import { markProfileCheck } from './sync'
 import { Router } from 'express'
 import { currentUser } from '../auth/session'
 import { auditStatement } from '../lib/audit'
@@ -197,6 +198,7 @@ export async function refreshProfileToken(profileId: string, actorId: string | n
   } catch (error) {
     if (error instanceof ApiError && error.code === TOKEN_INVALID) {
       await sql('UPDATE profiles SET token_valid = 0, updated_at = ? WHERE id = ?', nowIso(), profileId).run()
+      await markProfileCheck(profileId)
     }
     throw error
   }

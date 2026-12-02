@@ -1,13 +1,14 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { matchesSearch } from '../../lib/search'
-import { KINDS, LAYER, linked, ownerOf, statusTone, type Data, type Item, type Kind, type Tone } from './model'
+import { TriangleAlert } from 'lucide-react'
+import { isLive, KINDS, LAYER, linked, ownerOf, statusTone, verificationMark, type Data, type Item, type Kind, type Tone } from './model'
 import { ItemMenu } from './ItemMenu'
 import { Badge } from './parts'
 
 interface Props {
   data: Data
   search: string
-  showHidden: boolean
+  showAll: boolean
   // the focused record and everything connected to it; the rest is not drawn
   focus?: Set<string>
   // the focused record
@@ -50,7 +51,7 @@ const GROUP_TONE: Record<Kind, string> = {
 // down the first column, then ad accounts, then pixels, with a line for every link between them.
 // Pointing at a card picks out what it is connected to; clicking one leaves only that
 // (`focus`), and right-clicking one opens its menu.
-export function Map({ data, search, showHidden, focus: kept, selectedKey, onSelect }: Props) {
+export function Map({ data, search, showAll, focus: kept, selectedKey, onSelect }: Props) {
   const container = useRef<HTMLDivElement>(null)
   const cards = useRef(new globalThis.Map<string, HTMLElement>())
   const [lines, setLines] = useState<Line[]>([])
@@ -60,7 +61,7 @@ export function Map({ data, search, showHidden, focus: kept, selectedKey, onSele
   const term = search.trim().toLowerCase()
   const { shown, edges } = useMemo(() => {
     const visible = (items: Item[]) =>
-      items.filter((item) => (showHidden || !item.hidden) && (!kept || kept.has(item.key)) && matchesSearch(term, item.haystack))
+      items.filter((item) => (showAll || (!item.hidden && isLive(item))) && (!kept || kept.has(item.key)) && matchesSearch(term, item.haystack))
     const shown: Record<Kind, Item[]> = {
       adAccount: visible(data.adAccounts),
       page: visible(data.pages),
@@ -82,7 +83,7 @@ export function Map({ data, search, showHidden, focus: kept, selectedKey, onSele
       for (const pixel of linked(data, account, 'pixel')) link(account, pixel, 'across')
     }
     return { shown, edges }
-  }, [data, term, showHidden, kept])
+  }, [data, term, showAll, kept])
 
   // The lines are drawn from where the cards actually ended up, so they are measured
   // after every layout and again whenever the picture changes size.
@@ -153,6 +154,8 @@ export function Map({ data, search, showHidden, focus: kept, selectedKey, onSele
     const Icon = KINDS[item.kind].icon
     const dimmed = related && !related.has(item.key)
     const owner = ownerOf(data, item)
+    const mark = verificationMark(item)
+    const noToken = item.kind === 'profile' && !item.record.fields.hasToken
     return (
       <ItemMenu key={item.key} item={item}>
         <button
@@ -167,8 +170,18 @@ export function Map({ data, search, showHidden, focus: kept, selectedKey, onSele
           onBlur={() => setPointed(undefined)}
           aria-label={`${KINDS[item.kind].label} ${item.name}${owner ? `, owned by ${owner.name}` : ''}, show only what it is connected to`}
           aria-pressed={selectedKey === item.key}
-          className={`flex w-32 flex-col items-center gap-1 rounded-md border border-l-4 border-neutral-200 bg-white px-2 py-2 text-center text-xs shadow-sm transition-opacity hover:border-neutral-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${EDGE_TONE[item.status ? statusTone(item.status) : 'neutral']} ${selectedKey === item.key ? 'ring-2 ring-blue-700' : ''} ${dimmed ? 'opacity-30' : ''} ${item.hidden ? 'border-dashed' : ''}`}
+          className={`relative flex w-32 flex-col items-center gap-1 rounded-md border border-l-4 border-neutral-200 bg-white px-2 py-2 text-center text-xs shadow-sm transition-opacity hover:border-neutral-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${EDGE_TONE[item.status ? statusTone(item.status) : 'neutral']} ${selectedKey === item.key ? 'ring-2 ring-blue-700' : ''} ${dimmed ? 'opacity-30' : ''} ${item.hidden ? 'border-dashed' : ''}`}
         >
+          {noToken && (
+            <span className="absolute top-1 left-1" title="No access token stored. Open this profile in AdsPower and press Add Profile Token.">
+              <TriangleAlert className="size-3.5 text-amber-500" aria-label="No access token" />
+            </span>
+          )}
+          {mark && (
+            <span className={`absolute top-1 right-1 rounded px-1 text-[9px] leading-4 font-semibold ${mark.label === 'V' ? 'bg-emerald-50 text-emerald-700' : 'bg-neutral-100 text-neutral-500'}`} title={mark.title}>
+              {mark.label}
+            </span>
+          )}
           <Icon className="size-4 text-neutral-500" />
           <span className="w-full truncate font-medium" title={item.name}>
             {item.name}

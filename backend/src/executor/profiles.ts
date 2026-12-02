@@ -6,7 +6,8 @@ import { rows, sql } from '../lib/d1'
 
 // The two scheduled profile jobs:
 //   sync     every Monday 08:00 Bangkok: each profile with a token is synced from Facebook
-//   refresh  the 1st of each month 07:30 Bangkok: each profile's token is exchanged for a fresh one
+//   refresh  the 1st, 11th and 21st of each month 07:30 Bangkok: each profile's token is exchanged for a fresh one
+//            (a fresh token lasts 60 days, so a missed run still leaves weeks of slack)
 // Each runs as one Workflow, one step per profile, so a profile that fails is
 // retried on its own and does not stop the rest. Results are in audit_log
 // (facebook_sync, facebook_token_refresh) and in the Workflow's output.
@@ -16,7 +17,7 @@ export type ProfileJob = 'sync' | 'refresh'
 // the crons in wrangler.template.jsonc that start each job
 export const PROFILE_CRONS: Record<string, ProfileJob> = {
   '0 1 * * 1': 'sync',
-  '30 0 1 * *': 'refresh',
+  '30 0 1,11,21 * *': 'refresh',
 }
 
 export interface ProfileJobParams {

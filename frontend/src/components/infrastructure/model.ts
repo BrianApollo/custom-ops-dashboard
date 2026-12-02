@@ -42,7 +42,7 @@ export const KINDS: Record<Kind, KindMeta> = {
     syncedField: 'Last Synced',
     icon: Building2,
     fields:
-      'BM ID,BM Name,BM Status,Verification Status,Last Synced,System User ID,System User Created,Hidden,Linked Profile,Linked Ad Accs,Owned Pixels,Ad Accounts,hasToken',
+      'BM ID,BM Name,BM Status,Verification Status,Manual Status,Last Synced,System User ID,System User Created,Hidden,Linked Profile,Linked Ad Accs,Owned Pixels,Ad Accounts,hasToken',
   },
   adAccount: {
     table: 'ad_accounts',
@@ -122,7 +122,8 @@ const pretty = (status: string) =>
 
 function statusOf(kind: Kind, record: ApiRecord) {
   if (kind === 'profile') return text(record, 'Profile Status')
-  if (kind === 'bm') return pretty(text(record, 'BM Status'))
+  // Facebook does not say whether a business is restricted: the pill is what staff set by hand
+  if (kind === 'bm') return text(record, 'Manual Status')
   if (kind === 'adAccount') return pretty(text(record, 'Ad Acc Status'))
   if (kind === 'page') return text(record, 'Published')
   const available = text(record, 'Available')
@@ -132,9 +133,9 @@ function statusOf(kind: Kind, record: ApiRecord) {
 // Statuses are free text. Bad ones are tested first: `inactive` contains `active`.
 export function statusTone(status: string): Tone {
   const lower = status.toLowerCase()
-  if (/inactive|disabled|closed|banned|restricted|unpublished|unavailable/.test(lower)) return 'red'
-  if (/pending|unsettled|grace/.test(lower)) return 'amber'
-  if (lower.includes('active') || ['published', 'available', 'verified'].includes(lower)) return 'green'
+  if (/inactive|disabled|closed|banned|restricted|unpublished|unavailable|dead/.test(lower)) return 'red'
+  if (/pending|unsettled|grace|check/.test(lower)) return 'amber'
+  if (lower.includes('active') || ['published', 'available', 'verified', 'alive'].includes(lower)) return 'green'
   return 'neutral'
 }
 
@@ -278,10 +279,10 @@ export interface Tree {
 // accounts and the pixels those use. A search keeps a record that matches along with
 // everything under it, and the path down to any match further in. Whatever
 // sits under a hidden record is hidden with it.
-export function buildTree(data: Data, search: string, showHidden: boolean, focus?: Set<string>): Tree {
+export function buildTree(data: Data, search: string, showAll: boolean, focus?: Set<string>): Tree {
   const words = searchWords(search)
   // while one record is focused, only it and what it is connected to are shown
-  const shown = (item: Item) => (showHidden || !item.hidden) && (!focus || focus.has(item.key))
+  const shown = (item: Item) => (showAll || (!item.hidden && isLive(item))) && (!focus || focus.has(item.key))
   const hit = (item: Item) => words.every((word) => item.haystack.includes(word))
   // `all`: something above matched, so the whole list stays
   const leaves = (items: Item[], all: boolean) => items.filter((item) => shown(item) && (all || hit(item)))
@@ -351,10 +352,33 @@ export function tokenState(record: ApiRecord): { label: string; tone: Tone; deta
   return { label: `Token: ${days}d left`, tone: days <= 7 ? 'red' : days <= 14 ? 'amber' : 'green', detail: `A token is stored. ${expiry}` }
 }
 
+// What customer service cares about: a profile Facebook has not banned and an ad account that can spend.
+// A profile on Check stays live: staff must see it. Pages, pixels and business managers are always live here.
+export function isLive(item: Item) {
+  if (item.kind === 'profile') return !/^(banned|inactive|dead)$/i.test(item.status)
+  if (item.kind === 'adAccount') return item.status.toLowerCase() === 'active'
+  return true
+}
+
+// Verified / Not verified, as a short mark in a card's corner
+export function verificationMark(item: Item): { label: string; title: string } | undefined {
+  if (item.kind !== 'bm') return undefined
+  const status = text(item.record, 'Verification Status')
+  if (!status) return undefined
+  return status === 'verified' ? { label: 'V', title: 'Verified' } : { label: 'NV', title: 'Not verified' }
+}
+
+export const STATUS_CHOICES: Partial<Record<Kind, { field: string; values: string[] }>> = {
+  profile: { field: 'Profile Status', values: ['Active', 'Check', 'Banned'] },
+  bm: { field: 'Manual Status', values: ['Alive', 'Dead'] },
+}
+
 export function badgesFor(data: Data, item: Item) {
   const badges: { label: string; tone: Tone }[] = []
   if (item.kind === 'profile' && data.masterProfileId === item.id) badges.push({ label: 'Master', tone: 'blue' })
   if (item.status) badges.push({ label: item.status, tone: statusTone(item.status) })
+  const mark = verificationMark(item)
+  if (mark) badges.push({ label: mark.title, tone: 'neutral' })
   if (item.kind === 'profile') {
     const token = tokenState(item.record)
     badges.push({ label: token.label, tone: token.tone })

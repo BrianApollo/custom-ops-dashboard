@@ -1,7 +1,7 @@
-import { Copy, Eye, EyeOff, Info, RefreshCw } from 'lucide-react'
+import { Check, Copy, Eye, EyeOff, Info, RefreshCw } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import { createContext, useContext, type ReactNode } from 'react'
-import { KINDS, type Item } from './model'
+import { KINDS, STATUS_CHOICES, type Item } from './model'
 
 // What the page lets you do with a record from its right-click menu
 export interface ItemActions {
@@ -9,6 +9,8 @@ export interface ItemActions {
   // opens the details and starts a sync there, so its result shows
   sync: (key: string) => void
   toggleHidden: (item: Item) => void
+  // writes one field of the record, such as a status set by hand
+  setField: (item: Item, field: string, value: string) => void
 }
 
 const ActionsContext = createContext<ItemActions | undefined>(undefined)
@@ -45,6 +47,24 @@ export function ItemMenu({ item, children }: { item: Item; children: ReactNode }
             <Copy className="size-4 text-neutral-500" />
             Copy Facebook ID
           </ContextMenu.Item>
+          {STATUS_CHOICES[item.kind] && (
+            <>
+              <ContextMenu.Separator className="my-1 h-px bg-neutral-200" />
+              <ContextMenu.Label className="px-2 py-1 text-xs text-neutral-500">{item.kind === 'bm' ? 'Status (set by hand)' : 'Status'}</ContextMenu.Label>
+              {STATUS_CHOICES[item.kind]!.values.map((value) => (
+                <ContextMenu.Item key={value} className={itemClass} onSelect={() => actions.setField(item, STATUS_CHOICES[item.kind]!.field, value)}>
+                  <span className="flex size-4 items-center justify-center">{item.status === value && <Check className="size-4 text-blue-700" />}</span>
+                  {value}
+                </ContextMenu.Item>
+              ))}
+              {item.kind === 'bm' && item.status && (
+                <ContextMenu.Item className={itemClass} onSelect={() => actions.setField(item, STATUS_CHOICES.bm!.field, '')}>
+                  <span className="size-4" />
+                  Clear status
+                </ContextMenu.Item>
+              )}
+            </>
+          )}
           <ContextMenu.Separator className="my-1 h-px bg-neutral-200" />
           <ContextMenu.Item className={itemClass} onSelect={() => actions.toggleHidden(item)}>
             {item.hidden ? <Eye className="size-4 text-neutral-500" /> : <EyeOff className="size-4 text-neutral-500" />}
