@@ -30,7 +30,10 @@ export class ProfileJobWorkflow extends WorkflowEntrypoint<Env, ProfileJobParams
   async run(event: WorkflowEvent<ProfileJobParams>, step: WorkflowStep) {
     const { job } = event.payload
     const ids = await step.do('list profiles', async () => {
-      const found = await rows(sql(`SELECT id FROM profiles WHERE permanent_token IS NOT NULL AND permanent_token != '' ORDER BY created_at, id`))
+      // Banned / Inactive profiles are left alone; Active and Check ones are tried
+      const found = await rows(
+        sql(`SELECT id FROM profiles WHERE permanent_token IS NOT NULL AND permanent_token != '' AND coalesce(profile_status, '') NOT IN ('Banned', 'Inactive') ORDER BY created_at, id`),
+      )
       return found.map((row) => row.id as string)
     })
 

@@ -7,7 +7,7 @@ import { ItemActionsProvider, type ItemActions } from '../components/infrastruct
 import { useFacebookLogin, type ConnectResult, type SystemUserConnectResult } from '../components/infrastructure/facebookLogin'
 import { Map as InfrastructureMap } from '../components/infrastructure/Map'
 import { MasterProfile } from '../components/infrastructure/MasterProfile'
-import { buildTree, isLive, itemKey, KINDS, relatedKeys, useInfrastructure, type Item, type Kind } from '../components/infrastructure/model'
+import { buildTree, isDeadProfile, isLive, itemKey, needsCheck, KINDS, relatedKeys, useInfrastructure, type Item, type Kind } from '../components/infrastructure/model'
 import { Tree } from '../components/infrastructure/Tree'
 import { button, Tip } from '../components/ui'
 import { api, ApiError } from '../lib/api'
@@ -137,7 +137,7 @@ function AdminInfrastructure() {
         })
     },
   }
-  const hiddenCount = data ? LISTS.reduce((sum, { list }) => sum + data[list].filter((item) => item.hidden || !isLive(item)).length, 0) : 0
+  const hiddenCount = data ? LISTS.reduce((sum, { list }) => sum + data[list].filter((item) => !needsCheck(item) && (item.hidden || !isLive(item))).length, 0) : 0
   const liveProfiles = data ? data.profiles.filter((item) => !item.hidden && isLive(item)).length : 0
   const liveAdAccounts = data ? data.adAccounts.filter((item) => !item.hidden && isLive(item)).length : 0
 
@@ -189,7 +189,8 @@ function AdminInfrastructure() {
   // the sidebar does. Stop lets the profile being synced finish and ends there.
   async function runSyncAll() {
     if (!data || syncingAll) return
-    const profiles = data.profiles.filter((profile) => profile.record.fields.hasToken)
+    // red (Banned / Inactive) profiles are left alone; green and orange ones are checked
+    const profiles = data.profiles.filter((profile) => profile.record.fields.hasToken && !isDeadProfile(profile))
     stopSyncAll.current = false
     const results: SyncAllResult[] = []
     for (const profile of profiles) {

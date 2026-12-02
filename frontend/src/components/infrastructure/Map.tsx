@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { matchesSearch } from '../../lib/search'
 import { TriangleAlert } from 'lucide-react'
-import { isLive, KINDS, LAYER, linked, ownerOf, statusTone, verificationMark, type Data, type Item, type Kind, type Tone } from './model'
+import { isLive, KINDS, needsCheck, LAYER, linked, ownerOf, statusTone, verificationMark, type Data, type Item, type Kind, type Tone } from './model'
 import { ItemMenu } from './ItemMenu'
 import { Badge } from './parts'
 
@@ -61,7 +61,7 @@ export function Map({ data, search, showAll, focus: kept, selectedKey, onSelect 
   const term = search.trim().toLowerCase()
   const { shown, edges } = useMemo(() => {
     const visible = (items: Item[]) =>
-      items.filter((item) => (showAll || (!item.hidden && isLive(item))) && (!kept || kept.has(item.key)) && matchesSearch(term, item.haystack))
+      items.filter((item) => (showAll || needsCheck(item) || (!item.hidden && isLive(item))) && (!kept || kept.has(item.key)) && matchesSearch(term, item.haystack))
     const shown: Record<Kind, Item[]> = {
       adAccount: visible(data.adAccounts),
       page: visible(data.pages),

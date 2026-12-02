@@ -282,7 +282,7 @@ export interface Tree {
 export function buildTree(data: Data, search: string, showAll: boolean, focus?: Set<string>): Tree {
   const words = searchWords(search)
   // while one record is focused, only it and what it is connected to are shown
-  const shown = (item: Item) => (showAll || (!item.hidden && isLive(item))) && (!focus || focus.has(item.key))
+  const shown = (item: Item) => (showAll || needsCheck(item) || (!item.hidden && isLive(item))) && (!focus || focus.has(item.key))
   const hit = (item: Item) => words.every((word) => item.haystack.includes(word))
   // `all`: something above matched, so the whole list stays
   const leaves = (items: Item[], all: boolean) => items.filter((item) => shown(item) && (all || hit(item)))
@@ -354,6 +354,11 @@ export function tokenState(record: ApiRecord): { label: string; tone: Tone; deta
 
 // What customer service cares about: a profile Facebook has not banned and an ad account that can spend.
 // A profile on Check stays live: staff must see it. Pages, pixels and business managers are always live here.
+// A profile whose token stopped answering: staff must see it, even when the record is hidden or dead
+export const needsCheck = (item: Item) => item.kind === 'profile' && item.status.toLowerCase() === 'check'
+// Banned or Inactive: never synced, never shown unless Show all is on
+export const isDeadProfile = (item: Item) => item.kind === 'profile' && /^(banned|inactive|dead)$/i.test(item.status)
+
 export function isLive(item: Item) {
   if (item.kind === 'profile') return !/^(banned|inactive|dead)$/i.test(item.status)
   if (item.kind === 'adAccount') return item.status.toLowerCase() === 'active'
