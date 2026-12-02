@@ -1,4 +1,4 @@
-import { Check, ChevronDown, CircleAlert, Clock, Copy, Lock, Pencil } from 'lucide-react'
+import { Check, ChevronDown, CircleAlert, Clock, Copy, Lock, Pencil, Trash2 } from 'lucide-react'
 import { Popover } from 'radix-ui'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useAuth } from '../../auth'
@@ -36,6 +36,8 @@ interface Props {
   onDraft: (update: (draft: Draft) => Draft) => void
   // the record as stored after a write
   onSaved: (record: ApiRecord) => void
+  // the profile was deleted on the server
+  onDeleted: (id: string) => void
   linkNames: Record<'Linked BM' | 'Linked Pages', Map<string, string>>
 }
 
@@ -95,7 +97,7 @@ const cookieSummary = (cookies: string) => {
 const inputClass =
   'block min-h-9 w-full rounded-md border border-neutral-300 bg-white px-2.5 py-1.5 text-sm outline-none placeholder:text-neutral-400 focus:border-blue-700 focus:ring-1 focus:ring-blue-700'
 
-export function ProfilePane({ record, draft, onDraft, onSaved, linkNames }: Props) {
+export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNames }: Props) {
   const { expire } = useAuth()
   const [busy, setBusy] = useState(false)
   // the Current column is read-only until Edit is pressed, so nothing is changed by accident
@@ -104,8 +106,9 @@ export function ProfilePane({ record, draft, onDraft, onSaved, linkNames }: Prop
   const [editingName, setEditingName] = useState(false)
   const [name, setName] = useState('')
   const [verifying, setVerifying] = useState(false)
-  // the Received column of a profile that arrived before the hub, typed in once and then locked
+  // blank Received values, typed in once; a value that was delivered never changes
   const [receivedDraft, setReceivedDraft] = useState<Received>({})
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
 
   const received = parseOriginal(record.fields[F.original])
   const locked = isLocked(record)
@@ -153,10 +156,26 @@ export function ProfilePane({ record, draft, onDraft, onSaved, linkNames }: Prop
     }
   }
 
+  // only keys that are blank today are sent; the server keeps every delivered value as it is
   async function saveReceived() {
-    const values = Object.fromEntries(Object.entries(receivedDraft).filter(([, v]) => v && v.trim()))
-    if (Object.keys(values).length === 0) return
-    if (await patch({ [F.original]: JSON.stringify(values, null, 2) })) setReceivedDraft({})
+    const added = Object.fromEntries(Object.entries(receivedDraft).filter(([key, v]) => v && v.trim() && !received[key as ReceivedKey]).map(([key, v]) => [key, v!.trim()]))
+    if (Object.keys(added).length === 0) return
+    if (await patch({ [F.original]: JSON.stringify({ ...received, ...added }, null, 2) })) setReceivedDraft({})
+  }
+  const receivedDirty = Object.entries(receivedDraft).some(([key, v]) => v?.trim() && !received[key as ReceivedKey])
+
+  async function deleteProfile() {
+    setBusy(true)
+    setError(undefined)
+    try {
+      await api(`/data/profiles/${record.id}`, { method: 'DELETE' })
+      onDeleted(record.id)
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) expire()
+      else setError((err as Error).message)
+      setBusy(false)
+      setConfirmingDelete(false)
+    }
   }
 
   async function saveName() {
@@ -172,12 +191,12 @@ export function ProfilePane({ record, draft, onDraft, onSaved, linkNames }: Prop
 
   // ---- the Received | Current table ----
   const receivedCell = (key: ReceivedKey, mono = false, multiline = false) =>
-    locked || Object.keys(received).length ? (
+    received[key] ? (
       <CopyValue value={received[key] ?? ''} display={key === 'cookies' ? cookieSummary(received.cookies ?? '') : undefined} mono={mono} muted className="border-transparent bg-[#f3f6fa] hover:border-blue-700" />
     ) : multiline ? (
-      <textarea rows={2} value={receivedDraft[key] ?? ''} onChange={(e) => setReceivedDraft({ ...receivedDraft, [key]: e.target.value })} className={`${inputClass} font-mono text-[13px]`} />
+      <textarea rows={2} value={receivedDraft[key] ?? ''} placeholder="Not supplied" onChange={(e) => setReceivedDraft({ ...receivedDraft, [key]: e.target.value })} className={`${inputClass} font-mono text-[13px]`} />
     ) : (
-      <input value={receivedDraft[key] ?? ''} autoComplete="off" onChange={(e) => setReceivedDraft({ ...receivedDraft, [key]: e.target.value })} className={`${inputClass} ${mono ? 'font-mono text-[13px]' : ''}`} />
+      <input value={receivedDraft[key] ?? ''} autoComplete="off" placeholder="Not supplied" onChange={(e) => setReceivedDraft({ ...receivedDraft, [key]: e.target.value })} className={`${inputClass} ${mono ? 'font-mono text-[13px]' : ''}`} />
     )
 
   const currentCell = (field: string, receivedKey: ReceivedKey | undefined, mono = false, multiline = false) => (
@@ -331,6 +350,23 @@ export function ProfilePane({ record, draft, onDraft, onSaved, linkNames }: Prop
           </Popover.Root>
 
           <div className="ml-auto flex items-center gap-2">
+            {confirmingDelete ? (
+              <>
+                <span className="text-sm text-red-700">Delete this profile for good?</span>
+                <button type="button" disabled={busy} onClick={() => setConfirmingDelete(false)} className={button.secondary}>
+                  Cancel
+                </button>
+                <button type="button" disabled={busy} onClick={() => void deleteProfile()} className={`${button.primary} bg-red-600 hover:bg-red-700 focus-visible:outline-red-600`}>
+                  <Trash2 className="size-3.5" /> {busy ? 'Deleting…' : 'Delete'}
+                </button>
+              </>
+            ) : (
+              <Tip label="Delete profile">
+                <button type="button" aria-label="Delete profile" disabled={busy} onClick={() => setConfirmingDelete(true)} className={`${button.icon} hover:text-red-700`}>
+                  <Trash2 className="size-4" />
+                </button>
+              </Tip>
+            )}
             {isLive(record) ? (
               <button type="button" disabled={busy} onClick={() => void patch({ [F.setupComplete]: false, [F.setupCompletedOn]: '' })} className={button.secondary}>
                 Reopen setup
@@ -392,7 +428,7 @@ export function ProfilePane({ record, draft, onDraft, onSaved, linkNames }: Prop
             <p className="flex items-center gap-1.5 text-sm font-semibold">
               <Lock className="size-3.5 text-neutral-500" /> Received
             </p>
-            <p className="text-xs text-neutral-500">{locked ? `Locked ${formatDate(stored(F.lockedAt))} · read only` : Object.keys(received).length ? 'Read only' : 'Not recorded yet. Fill in and save once; it locks.'}</p>
+            <p className="text-xs text-neutral-500">{locked ? `Locked ${formatDate(stored(F.lockedAt))} · delivered values are read only, blank ones can still be filled in once` : 'Not recorded yet. Fill in and save; each value locks once saved.'}</p>
           </div>
           <div className="flex items-start justify-between gap-3 pt-2">
             <div>
@@ -476,8 +512,8 @@ export function ProfilePane({ record, draft, onDraft, onSaved, linkNames }: Prop
               {error}
             </p>
           )}
-          {!locked && Object.keys(received).length === 0 && (
-            <button type="button" disabled={busy || Object.values(receivedDraft).every((v) => !v?.trim())} onClick={() => void saveReceived()} className={button.secondary}>
+          {receivedDirty && (
+            <button type="button" disabled={busy} onClick={() => void saveReceived()} className={button.secondary}>
               Save Received &amp; lock
             </button>
           )}

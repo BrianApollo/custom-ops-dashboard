@@ -66,6 +66,12 @@ function Hub() {
 
   const record = selectedId ? details[selectedId] : undefined
   const stored = (saved: ApiRecord) => setDetails((current) => ({ ...current, [saved.id]: saved }))
+  function removed(id: string) {
+    setDetails((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)))
+    setDrafts((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)))
+    setParams({}, { replace: true })
+    list.reload()
+  }
 
   function refresh() {
     setDetails({})
@@ -122,6 +128,7 @@ function Hub() {
               draft={drafts[record.id] ?? {}}
               onDraft={(update) => setDrafts((current) => ({ ...current, [record.id]: update(current[record.id] ?? {}) }))}
               onSaved={stored}
+              onDeleted={removed}
               linkNames={linkNames}
             />
           )}

@@ -84,7 +84,7 @@ dataRouter.post('/:table', async (req, res) => {
   }
 
   const statements = plans.flatMap((plan, i) => {
-    if (meta.name === 'profiles') lockReceived(plan, null, now)
+    if (meta.name === 'profiles') lockReceived(plan, null, null, now)
     return createStatements(meta, ids[i], plan, now)
   })
   if (SENSITIVE.has(meta.name)) statements.push(auditStatement(now, user.id, 'create', meta.name, null, ids))
@@ -140,7 +140,7 @@ async function update(res: Response, meta: TableMeta, items: { id: string; field
   const own = rule === true ? undefined : rule
 
   const ids = items.map((item) => item.id)
-  const locked = meta.name === 'profiles' ? ', received_locked_at AS locked' : ''
+  const locked = meta.name === 'profiles' ? ', received_locked_at AS locked, original_data AS original' : ''
   const existing = await rows(
     sql(`SELECT id${own ? `, ${own.ownColumn} AS owner` : ''}${locked} FROM ${meta.name} WHERE id IN ${IN_LIST}`, list(ids)),
   )
@@ -155,7 +155,7 @@ async function update(res: Response, meta: TableMeta, items: { id: string; field
   const projection = project(meta, readableFields(meta, user, true))
   const plans = items.map((item) => planWrite(meta, item.fields, user, own))
   const statements = plans.flatMap((plan, i) => {
-    if (meta.name === 'profiles') lockReceived(plan, found.get(items[i].id)!.locked, now)
+    if (meta.name === 'profiles') lockReceived(plan, found.get(items[i].id)!.locked, found.get(items[i].id)!.original, now)
     return updateStatements(meta, items[i].id, plan, now)
   })
 
