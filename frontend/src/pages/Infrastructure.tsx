@@ -243,20 +243,25 @@ function AdminInfrastructure() {
                 </button>
               </Tip>
             )}
-            <Tip label={facebook.problem ?? 'AdsPower only: sign in as the profile to store or renew its token'}>
-              <button onClick={() => setAdsPowerAsk('profile')} disabled={!facebook.ready || connecting || connectingSystemUser} className={button.primary}>
-                <LogIn className="size-4" />
-                {connecting ? 'Waiting for Facebook…' : 'Add Profile Token'}
-              </button>
-            </Tip>
-            {facebook.systemUserReady && (
-              <Tip label="AdsPower only: sign in as an admin of the business portfolio to store its system user token on that Business Manager">
-                <button onClick={() => setAdsPowerAsk('bm')} disabled={connecting || connectingSystemUser} className={button.secondary}>
-                  <KeyRound className="size-4" />
-                  {connectingSystemUser ? 'Waiting for Facebook…' : 'Add BM Token'}
-                </button>
-              </Tip>
-            )}
+            <div className="flex flex-col items-center gap-1 rounded-lg border-2 border-red-500 px-2 pt-1.5 pb-1">
+              <div className="flex items-center gap-2">
+                <Tip label={facebook.problem ?? 'AdsPower only: sign in as the profile to store or renew its token'}>
+                  <button onClick={() => setAdsPowerAsk('profile')} disabled={!facebook.ready || connecting || connectingSystemUser} className={button.primary}>
+                    <LogIn className="size-4" />
+                    {connecting ? 'Waiting for Facebook…' : 'Add Profile Token'}
+                  </button>
+                </Tip>
+                {facebook.systemUserReady && (
+                  <Tip label="AdsPower only: sign in as an admin of the business portfolio to store its system user token on that Business Manager">
+                    <button onClick={() => setAdsPowerAsk('bm')} disabled={connecting || connectingSystemUser} className={button.secondary}>
+                      <KeyRound className="size-4" />
+                      {connectingSystemUser ? 'Waiting for Facebook…' : 'Add BM Token'}
+                    </button>
+                  </Tip>
+                )}
+              </div>
+              <span className="text-xs font-bold tracking-wide text-red-600 uppercase">AdsPower browser only</span>
+            </div>
           </div>
       </div>
 
