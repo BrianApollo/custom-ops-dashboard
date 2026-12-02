@@ -243,36 +243,28 @@ function AdminInfrastructure() {
                 </button>
               </Tip>
             )}
-            <div className="flex flex-col items-center gap-1 rounded-lg border-2 border-red-500 px-2 pt-1.5 pb-1">
-              <div className="flex items-center gap-2">
-                <Tip label={facebook.problem ?? 'AdsPower only: sign in as the profile to store or renew its token'}>
-                  <button onClick={() => setAdsPowerAsk('profile')} disabled={!facebook.ready || connecting || connectingSystemUser} className={button.primary}>
-                    <LogIn className="size-4" />
-                    {connecting ? 'Waiting for Facebook…' : 'Add Profile Token'}
+            <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 py-1 pr-1 pl-2.5">
+              <span className="flex items-center gap-1 text-xs font-medium text-amber-800" title="Open the profile in AdsPower, open this page there, then press. From any other browser the token of whoever is logged in to Facebook there is stored on the wrong profile.">
+                <TriangleAlert className="size-3.5" />
+                AdsPower only
+              </span>
+              <Tip label={facebook.problem ?? 'Sign in as the profile, inside its AdsPower browser, to store or renew its token'}>
+                <button onClick={() => setAdsPowerAsk('profile')} disabled={!facebook.ready || connecting || connectingSystemUser} className={button.primary}>
+                  <LogIn className="size-4" />
+                  {connecting ? 'Waiting for Facebook…' : 'Add Profile Token'}
+                </button>
+              </Tip>
+              {facebook.systemUserReady && (
+                <Tip label="Sign in as an admin of the business portfolio, inside its AdsPower browser, to store its system user token on that Business Manager">
+                  <button onClick={() => setAdsPowerAsk('bm')} disabled={connecting || connectingSystemUser} className={button.secondary}>
+                    <KeyRound className="size-4" />
+                    {connectingSystemUser ? 'Waiting for Facebook…' : 'Add BM Token'}
                   </button>
                 </Tip>
-                {facebook.systemUserReady && (
-                  <Tip label="AdsPower only: sign in as an admin of the business portfolio to store its system user token on that Business Manager">
-                    <button onClick={() => setAdsPowerAsk('bm')} disabled={connecting || connectingSystemUser} className={button.secondary}>
-                      <KeyRound className="size-4" />
-                      {connectingSystemUser ? 'Waiting for Facebook…' : 'Add BM Token'}
-                    </button>
-                  </Tip>
-                )}
-              </div>
-              <span className="text-xs font-bold tracking-wide text-red-600 uppercase">AdsPower browser only</span>
+              )}
             </div>
           </div>
       </div>
-
-      <p className="mt-3 flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-        <TriangleAlert className="mt-0.5 size-4 shrink-0" />
-        <span>
-          <strong className="font-semibold">Add Profile Token and Add BM Token are for the AdsPower browser only.</strong> Open the profile in AdsPower, open
-          this page there, then press the button. Pressed from any other browser, the token of whoever is logged in to Facebook there is stored on the wrong
-          profile.
-        </span>
-      </p>
 
       {adsPowerAsk && (
         <div role="alertdialog" aria-label="AdsPower check" className="mt-3 flex flex-wrap items-center gap-3 rounded-md border border-amber-400 bg-white px-3 py-3 text-sm shadow-sm">
