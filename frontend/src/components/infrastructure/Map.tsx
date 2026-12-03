@@ -155,7 +155,11 @@ export function Map({ data, search, showAll, focus: kept, selectedKey, onSelect 
     const dimmed = related && !related.has(item.key)
     const owner = ownerOf(data, item)
     const mark = verificationMark(item)
-    const noToken = item.kind === 'profile' && !item.record.fields.hasToken
+    const noToken = (item.kind === 'profile' || item.kind === 'bm') && !item.record.fields.hasToken
+    const noTokenHint =
+      item.kind === 'bm'
+        ? 'No system user token stored. Open the owning profile in AdsPower and press Add BM Token.'
+        : 'No access token stored. Open this profile in AdsPower and press Add Profile Token.'
     return (
       <ItemMenu key={item.key} item={item}>
         <button
@@ -173,8 +177,8 @@ export function Map({ data, search, showAll, focus: kept, selectedKey, onSelect 
           className={`relative flex w-32 flex-col items-center gap-1 rounded-md border border-l-4 border-neutral-200 bg-white px-2 py-2 text-center text-xs shadow-sm transition-opacity hover:border-neutral-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${EDGE_TONE[item.status ? statusTone(item.status) : 'neutral']} ${selectedKey === item.key ? 'ring-2 ring-blue-700' : ''} ${dimmed ? 'opacity-30' : ''} ${item.hidden ? 'border-dashed' : ''}`}
         >
           {noToken && (
-            <span className="absolute top-1 left-1" title="No access token stored. Open this profile in AdsPower and press Add Profile Token.">
-              <TriangleAlert className="size-3.5 text-amber-500" aria-label="No access token" />
+            <span className="absolute top-1 left-1" title={noTokenHint}>
+              <TriangleAlert className="size-3.5 text-amber-500" aria-label={item.kind === 'bm' ? 'No system user token' : 'No access token'} />
             </span>
           )}
           {mark && (
