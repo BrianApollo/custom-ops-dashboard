@@ -1,7 +1,8 @@
 import { Plus, Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { text, type ApiRecord } from '../../lib/api'
-import { button, Tip } from '../ui'
+import { Tip } from '../ui'
+import { EmailDot, profileEmailState, type MailboxIndex } from './EmailStatus'
 import { displayName, F, hasName, isDead, isLive, rotation, stateOf, uidOf, type State } from './model'
 
 type Filter = 'all' | 'active' | 'dead'
@@ -14,6 +15,8 @@ interface Props {
   onAdd: () => void
   // profiles with edits that have not been saved
   unsaved: Set<string>
+  // the mailboxes connected on the Emails page; undefined until they have loaded
+  mailboxes: MailboxIndex | undefined
 }
 
 // The short state shown at the end of a row
@@ -46,9 +49,18 @@ const matches = (record: ApiRecord, words: string[]) => {
 }
 
 // Search, Active/Dead filter and the list in three groups: In setup, Live, Dead (greyed)
-export function ProfileList({ records, value, onValueChange, onAdd, unsaved }: Props) {
+export function ProfileList({ records, value, onValueChange, onAdd, unsaved, mailboxes }: Props) {
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<Filter>('active')
+  // only profiles whose email is not connected, or needs reconnecting
+  const [emailOnly, setEmailOnly] = useState(false)
+
+  const emailStates = useMemo(() => new Map(mailboxes ? records.map((record) => [record.id, profileEmailState(record, mailboxes)]) : []), [records, mailboxes])
+  const needsEmail = (record: ApiRecord) => {
+    const state = emailStates.get(record.id)
+    return state === 'missing' || state === 'broken'
+  }
+  const emailCount = useMemo(() => records.filter((record) => !isDead(record) && needsEmail(record)).length, [records, emailStates])
 
   const counts = useMemo(() => {
     const dead = records.filter(isDead).length
@@ -60,13 +72,14 @@ export function ProfileList({ records, value, onValueChange, onAdd, unsaved }: P
     const shown = records
       .filter((record) => matches(record, words))
       .filter((record) => (filter === 'all' ? true : filter === 'dead' ? isDead(record) : !isDead(record)))
+      .filter((record) => !emailOnly || needsEmail(record))
       .sort((a, b) => displayName(a).localeCompare(displayName(b)))
     return [
       { label: 'In setup', rows: shown.filter((record) => !isDead(record) && !isLive(record)) },
       { label: 'Live', rows: shown.filter((record) => !isDead(record) && isLive(record)) },
       { label: 'Dead', rows: shown.filter(isDead), dim: true },
     ].filter((group) => group.rows.length > 0)
-  }, [records, search, filter])
+  }, [records, search, filter, emailOnly, emailStates])
 
   const chip = (key: Filter, label: string) => (
     <button
@@ -104,11 +117,24 @@ export function ProfileList({ records, value, onValueChange, onAdd, unsaved }: P
           {chip('active', 'Active')}
           {chip('dead', 'Dead')}
           <Tip label="Add a profile">
-            <button type="button" aria-label="Add a profile" onClick={onAdd} className={`${button.secondary} ml-auto size-7 px-0`}>
+            <button type="button" aria-label="Add a profile" onClick={onAdd} className="ml-auto inline-flex size-7 shrink-0 items-center justify-center rounded-md border border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700">
               <Plus className="size-4" />
             </button>
           </Tip>
         </div>
+        {mailboxes && (emailCount > 0 || emailOnly) && (
+          <button
+            type="button"
+            onClick={() => setEmailOnly(!emailOnly)}
+            aria-pressed={emailOnly}
+            className={`inline-flex h-6 items-center gap-1.5 rounded-full border px-2 text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-700 ${
+              emailOnly ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-50'
+            }`}
+          >
+            <span className="size-1.5 rounded-full bg-neutral-400" />
+            <span className="tabular-nums">{emailCount}</span> email not connected
+          </button>
+        )}
       </div>
 
       <div role="listbox" aria-label="Profiles" className="min-h-0 flex-1 overflow-y-auto p-1.5">
@@ -126,6 +152,7 @@ export function ProfileList({ records, value, onValueChange, onAdd, unsaved }: P
                 onClick={() => onValueChange(record.id)}
                 className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left ${record.id === value ? 'bg-blue-50' : 'hover:bg-neutral-100'} ${group.dim ? 'opacity-60' : ''}`}
               >
+                <EmailDot state={emailStates.get(record.id) ?? null} />
                 <span className="min-w-0 flex-1">
                   <span className={`block truncate text-sm ${record.id === value ? 'font-semibold text-blue-900' : 'font-medium'} ${hasName(record) ? '' : 'italic text-neutral-600'}`}>
                     {displayName(record)}

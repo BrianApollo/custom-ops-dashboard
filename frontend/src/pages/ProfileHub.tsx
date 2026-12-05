@@ -2,7 +2,9 @@ import { RefreshCw } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { useAuth } from '../auth'
+import type { Mailbox, ProviderId, ProviderInfo } from '../components/emails/model'
 import { AddProfile } from '../components/profile-hub/AddProfile'
+import { indexMailboxes } from '../components/profile-hub/EmailStatus'
 import { LIST_FIELDS } from '../components/profile-hub/model'
 import { ProfileList } from '../components/profile-hub/ProfileList'
 import { ProfilePane, type Draft } from '../components/profile-hub/ProfilePane'
@@ -30,6 +32,58 @@ function Hub() {
   const [version, setVersion] = useState(0)
   // unsaved edits per profile, kept while another profile is looked at
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
+
+  // the Emails page's mailboxes, so each profile can show whether its email is connected there
+  const [mailboxes, setMailboxes] = useState<Mailbox[]>()
+  const [providers, setProviders] = useState<ProviderInfo[]>([])
+  const [connecting, setConnecting] = useState(false)
+  const [notice, setNotice] = useState<{ tone: 'good' | 'bad'; text: string }>()
+  const mailboxIndex = useMemo(() => (mailboxes ? indexMailboxes(mailboxes) : undefined), [mailboxes])
+
+  useEffect(() => {
+    let stale = false
+    api<{ mailboxes: Mailbox[]; providers: ProviderInfo[] }>('/emails/mailboxes')
+      .then((res) => {
+        if (stale) return
+        setMailboxes(res.mailboxes)
+        setProviders(res.providers)
+      })
+      // the hub works without it; the email states are just left out
+      .catch((err: Error) => err instanceof ApiError && err.status === 401 && expire())
+    return () => {
+      stale = true
+    }
+  }, [version, expire])
+
+  // back from a mailbox sign-in that was started on a profile: say how it went, then tidy the address
+  useEffect(() => {
+    const connected = params.get('connected')
+    const problem = params.get('connect_error')
+    if (!connected && !problem) return
+    const expected = params.get('expected')
+    setNotice(
+      problem
+        ? { tone: 'bad', text: `Mailbox not connected: ${problem}` }
+        : expected
+          ? { tone: 'bad', text: `${connected} was signed in and is now on the Emails page, but this profile's email is ${expected}. Sign in to ${expected} to connect it.` }
+          : { tone: 'good', text: `${connected} is connected.` },
+    )
+    setParams(selectedId ? { profile: selectedId } : {}, { replace: true })
+  }, [params, setParams, selectedId])
+
+  function connect(address: string, provider: ProviderId) {
+    setConnecting(true)
+    setNotice(undefined)
+    const query = new URLSearchParams({ provider, hint: address })
+    if (selectedId) query.set('profile', selectedId)
+    api<{ url: string }>(`/emails/connect?${query}`, { method: 'POST' })
+      .then((res) => window.location.assign(res.url))
+      .catch((err: Error) => {
+        setConnecting(false)
+        if (err instanceof ApiError && err.status === 401) expire()
+        else setNotice({ tone: 'bad', text: err.message })
+      })
+  }
 
   useEffect(() => {
     if (!selectedId) return
@@ -97,6 +151,12 @@ function Hub() {
       ) : !list.records ? (
         <p className="mt-6 text-sm text-neutral-500">Loading…</p>
       ) : (
+        <>
+        {notice && (
+          <p className={`mt-4 max-w-[1500px] rounded-md px-3 py-2 text-sm ring-1 ring-inset ${notice.tone === 'good' ? 'bg-emerald-50 text-emerald-800 ring-emerald-600/20' : 'bg-red-50 text-red-800 ring-red-600/20'}`}>
+            {notice.text}
+          </p>
+        )}
         <div className="mt-4 flex max-w-[1500px] items-start gap-4">
           <div className="sticky top-6 h-[calc(100vh-7rem)]">
             <ProfileList
@@ -105,6 +165,7 @@ function Hub() {
               onValueChange={(id) => setParams({ profile: id }, { replace: true })}
               onAdd={() => setParams({ add: '1' }, { replace: true })}
               unsaved={unsaved}
+              mailboxes={mailboxIndex}
             />
           </div>
 
@@ -130,9 +191,14 @@ function Hub() {
               onSaved={stored}
               onDeleted={removed}
               linkNames={linkNames}
+              mailboxes={mailboxIndex}
+              providers={providers}
+              onConnect={connect}
+              connecting={connecting}
             />
           )}
         </div>
+        </>
       )}
     </>
   )

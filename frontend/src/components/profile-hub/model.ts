@@ -35,7 +35,7 @@ export const F = {
 } as const
 
 // what the sidebar needs for every profile
-export const LIST_FIELDS = [F.name, F.status, F.profileId, F.fbUid, F.uid, F.fbEmail, F.mailboxEmail, F.setupComplete, F.original, F.fbPassword, F.twoFa, F.mailboxPassword, F.recoveryEmail, F.recoveryPassword]
+export const LIST_FIELDS = [F.name, F.status, F.profileId, F.fbUid, F.uid, F.fbEmail, F.fbEmailSource, F.mailboxEmail, F.setupComplete, F.original, F.fbPassword, F.twoFa, F.mailboxPassword, F.recoveryEmail, F.recoveryPassword]
 
 // keys inside `Original Data`
 export type ReceivedKey = 'userId' | 'password' | 'twoFaKey' | 'email' | 'emailPassword' | 'recoveryEmail' | 'recoveryEmailPassword' | 'cookies' | 'proxy'

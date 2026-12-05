@@ -140,7 +140,7 @@ export const google: Provider = {
   clearBatchSize: 50,
   configured: () => Boolean(settings.GOOGLE_CLIENT_ID && settings.GOOGLE_CLIENT_SECRET),
 
-  authUrl: (state, redirect) =>
+  authUrl: (state, redirect, hint) =>
     `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({
       client_id: settings.GOOGLE_CLIENT_ID ?? '',
       response_type: 'code',
@@ -149,7 +149,8 @@ export const google: Provider = {
       state,
       // a long-lived login; `consent` makes Google hand it back every time
       access_type: 'offline',
-      prompt: 'consent select_account',
+      prompt: hint ? 'consent' : 'consent select_account',
+      ...(hint ? { login_hint: hint } : {}),
     })}`,
 
   exchange: (code, redirect) => token({ grant_type: 'authorization_code', code, redirect_uri: redirect }),

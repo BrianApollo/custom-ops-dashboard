@@ -34,9 +34,11 @@ export const emailsOAuthRouter = Router()
 
 // GET /emails/oauth/{provider}/callback
 emailsOAuthRouter.get('/emails/oauth/:provider/callback', async (req, res) => {
-  const back = (key: string, value: string) => res.redirect(`/emails?${new URLSearchParams({ [key]: value })}`)
   const name = req.params.provider
   const state = await readState(req.query.state)
+  // a sign-in started from a profile goes back to that profile
+  const back = (key: string, value: string, extra: Record<string, string> = {}) =>
+    res.redirect(state?.profile ? `/profile-hub?${new URLSearchParams({ profile: state.profile, [key]: value, ...extra })}` : `/emails?${new URLSearchParams({ [key]: value })}`)
   if (!isProvider(name) || !state || state.provider !== name) return back('connect_error', 'That sign-in link expired. Add the mailbox again.')
   if (param(req, 'error')) return back('connect_error', param(req, 'error_description') || param(req, 'error'))
   const code = param(req, 'code')
@@ -71,7 +73,9 @@ emailsOAuthRouter.get('/emails/oauth/:provider/callback', async (req, res) => {
       ),
       auditStatement(at, state.user, 'emails.connect', 'mailboxes', null, { provider: name, email: who.email }),
     ])
-    return back('connected', who.email)
+    // signing in to a different mailbox than the profile's still connects it; the profile page says so
+    const other = state.hint && state.hint.toLowerCase() !== who.email.toLowerCase()
+    return back('connected', who.email, other ? { expected: state.hint } : {})
   } catch (err) {
     return back('connect_error', (err as Error).message)
   }
@@ -202,14 +206,23 @@ emailsRouter.post('/emails/clear', async (req, res) => {
   })
 })
 
-// POST /emails/connect?provider=: the sign-in address to send the browser to
+// POST /emails/connect?provider=&hint=&profile=: the sign-in address to send the
+// browser to. `hint` is the mailbox to sign in to; `profile` is the Profile Hub
+// profile to return to afterwards.
 emailsRouter.post('/emails/connect', async (req, res) => {
   const name = param(req, 'provider')
   if (!isProvider(name)) throw badRequest('provider must be microsoft or google', 'provider')
   const provider = PROVIDERS[name]
   if (!provider.configured()) throw badRequest(`${provider.label} is not set up on this dashboard yet`)
-  const state = await signState({ provider: name, user: currentUser(res).id, nonce: crypto.randomUUID() }, 600)
-  res.json({ url: provider.authUrl(state, callbackUrl(req, name)) })
+  const hint = param(req, 'hint').trim()
+  if (hint && !/^[^\s@]{1,64}@[^\s@]{1,190}$/.test(hint)) throw badRequest('hint must be an email address', 'hint')
+  const profile = param(req, 'profile')
+  if (profile && !/^[A-Za-z0-9_-]{1,64}$/.test(profile)) throw badRequest('profile is not a profile id', 'profile')
+  const state = await signState(
+    { provider: name, user: currentUser(res).id, nonce: crypto.randomUUID(), ...(hint ? { hint } : {}), ...(profile ? { profile } : {}) },
+    600,
+  )
+  res.json({ url: provider.authUrl(state, callbackUrl(req, name), hint || undefined) })
 })
 
 // POST /emails/remove?mailbox=: forget a mailbox and its login

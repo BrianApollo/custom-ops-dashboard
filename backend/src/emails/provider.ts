@@ -45,7 +45,8 @@ export interface Provider {
   // how many emails one clearBatch call moves at most
   clearBatchSize: number
   configured(): boolean
-  authUrl(state: string, redirect: string): string
+  // `hint` is the address the sign-in page should start with
+  authUrl(state: string, redirect: string, hint?: string): string
   exchange(code: string, redirect: string): Promise<Tokens>
   refresh(refreshToken: string): Promise<Tokens>
   // ends the login at the provider, where that is possible

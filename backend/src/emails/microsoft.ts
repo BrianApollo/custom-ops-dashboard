@@ -106,7 +106,7 @@ export const microsoft: Provider = {
   clearBatchSize: 20,
   configured: () => Boolean(settings.MS_CLIENT_ID && settings.MS_CLIENT_SECRET),
 
-  authUrl: (state, redirect) =>
+  authUrl: (state, redirect, hint) =>
     `${LOGIN}/authorize?${new URLSearchParams({
       client_id: settings.MS_CLIENT_ID ?? '',
       response_type: 'code',
@@ -114,7 +114,8 @@ export const microsoft: Provider = {
       response_mode: 'query',
       scope: SCOPE,
       state,
-      prompt: 'select_account',
+      // with an address to start from, the account picker is skipped
+      ...(hint ? { login_hint: hint } : { prompt: 'select_account' }),
     })}`,
 
   exchange: (code, redirect) => token({ grant_type: 'authorization_code', code, redirect_uri: redirect }),

@@ -3,7 +3,9 @@ import { Popover } from 'radix-ui'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useAuth } from '../../auth'
 import { api, ApiError, text, type ApiRecord } from '../../lib/api'
+import type { ProviderId, ProviderInfo } from '../emails/model'
 import { button, Select, StatusBadge, Tip } from '../ui'
+import { EmailStatus, type MailboxIndex } from './EmailStatus'
 import {
   displayName,
   F,
@@ -39,6 +41,11 @@ interface Props {
   // the profile was deleted on the server
   onDeleted: (id: string) => void
   linkNames: Record<'Linked BM' | 'Linked Pages', Map<string, string>>
+  // the Emails page's mailboxes, and the way to sign one in
+  mailboxes: MailboxIndex | undefined
+  providers: ProviderInfo[]
+  onConnect: (address: string, provider: ProviderId) => void
+  connecting: boolean
 }
 
 // Any value on the page copies with a click; nothing is masked
@@ -97,7 +104,7 @@ const cookieSummary = (cookies: string) => {
 const inputClass =
   'block min-h-9 w-full rounded-md border border-neutral-300 bg-white px-2.5 py-1.5 text-sm outline-none placeholder:text-neutral-400 focus:border-blue-700 focus:ring-1 focus:ring-blue-700'
 
-export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNames }: Props) {
+export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNames, mailboxes, providers, onConnect, connecting }: Props) {
   const { expire } = useAuth()
   const [busy, setBusy] = useState(false)
   // the Current column is read-only until Edit is pressed, so nothing is changed by accident
@@ -242,6 +249,10 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
 
   const source = (current(F.fbEmailSource) || 'received') as FbEmailSource
   const fbEmailNow = resolveFbEmail(source, received, current)
+
+  // whether an address is connected on the Emails page; hidden while editing, when the address may be half typed
+  const emailStatus = (address: string) =>
+    !editing && <EmailStatus address={address} index={mailboxes} providers={providers} onConnect={onConnect} blocked={connecting ? 'Opening the sign-in page…' : receivedDirty ? 'Save the Received values first.' : ''} />
 
   const stepper = (() => {
     const steps = [
@@ -468,6 +479,7 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
                 />
                 )}
                 <Marker current={fbEmailNow} received={received.email} />
+                {emailStatus(fbEmailNow)}
               </div>,
             )}
             {row('Facebook Password', receivedCell('password', true), currentCell(F.fbPassword, 'password', true))}
@@ -478,7 +490,14 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
           {group(
             'Mailbox',
             <>
-            {row('Email', receivedCell('email'), currentCell(F.mailboxEmail, 'email'))}
+            {row(
+              'Email',
+              receivedCell('email'),
+              <>
+                {currentCell(F.mailboxEmail, 'email')}
+                {current(F.mailboxEmail) && <span className="ml-2 flex shrink-0">{emailStatus(current(F.mailboxEmail))}</span>}
+              </>,
+            )}
             {row('Email Password', receivedCell('emailPassword', true), currentCell(F.mailboxPassword, 'emailPassword', true))}
             </>,
           )}
