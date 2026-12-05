@@ -47,6 +47,8 @@ function Inbox() {
   const [notice, setNotice] = useState<{ tone: 'good' | 'bad'; text: string }>()
   const [adding, setAdding] = useState<ProviderId | null>(null)
   const [removing, setRemoving] = useState(false)
+  // the mailbox a right-click asked to remove, until that is confirmed or cancelled
+  const [toRemove, setToRemove] = useState<Mailbox | null>(null)
   // progress of a running clear, and how it ended
   const [clearing, setClearing] = useState<string>()
   const [cleared, setCleared] = useState<string>()
@@ -169,7 +171,10 @@ function Inbox() {
         choose('')
       })
       .catch((err: Error) => fail(err, (text) => setNotice({ tone: 'bad', text })))
-      .finally(() => setRemoving(false))
+      .finally(() => {
+        setRemoving(false)
+        setToRemove(null)
+      })
   }
 
   // Moves every Inbox email to Deleted Items, a batch at a time, one mailbox after another
@@ -223,7 +228,7 @@ function Inbox() {
       ) : (
         <div className="mt-4 flex max-w-[1500px] items-start gap-4">
           <div className="sticky top-6 h-[calc(100vh-7rem)]">
-            <MailboxList mailboxes={mailboxes} providers={providers} value={selected} onValueChange={choose} onAdd={add} adding={adding} profiles={profiles} />
+            <MailboxList mailboxes={mailboxes} providers={providers} value={selected} onValueChange={choose} onAdd={add} adding={adding} profiles={profiles} onRemove={setToRemove} />
           </div>
 
           <div className="min-w-0 flex-1 space-y-3">
@@ -231,6 +236,20 @@ function Inbox() {
               <p className={`rounded-md px-3 py-2 text-sm ring-1 ring-inset ${notice.tone === 'good' ? 'bg-emerald-50 text-emerald-800 ring-emerald-600/20' : 'bg-red-50 text-red-800 ring-red-600/20'}`}>
                 {notice.text}
               </p>
+            )}
+
+            {toRemove && (
+              <div role="alertdialog" aria-label="Remove mailbox" className="flex flex-wrap items-center gap-3 rounded-md bg-red-50 px-3 py-2 text-sm text-red-800 ring-1 ring-red-600/20 ring-inset">
+                <span className="min-w-0 flex-1">
+                  Remove <span className="font-semibold">{toRemove.email}</span> from Emails? Its emails stay in the mailbox; it has to be signed in again to come back.
+                </span>
+                <button type="button" disabled={removing} onClick={() => setToRemove(null)} className={button.secondary}>
+                  Cancel
+                </button>
+                <button type="button" disabled={removing} onClick={() => remove(toRemove)} className={`${button.primary} bg-red-600 hover:bg-red-700 focus-visible:outline-red-600`}>
+                  {removing ? 'Removing…' : 'Remove mailbox'}
+                </button>
+              </div>
             )}
 
             {open ? (
@@ -302,7 +321,6 @@ function Inbox() {
                           Reconnect
                         </button>
                       )}
-                      <ConfirmButton label="Remove mailbox" confirmLabel="Click again to remove" busyLabel="Removing…" busy={removing} onConfirm={() => remove(mailbox)} />
                     </span>
                   </div>
                 )}

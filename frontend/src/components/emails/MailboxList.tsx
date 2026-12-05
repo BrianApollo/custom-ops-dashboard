@@ -1,5 +1,5 @@
-import { Inbox, Plus } from 'lucide-react'
-import { DropdownMenu } from 'radix-ui'
+import { Inbox, Plus, Trash2 } from 'lucide-react'
+import { ContextMenu, DropdownMenu } from 'radix-ui'
 import { Tip } from '../ui'
 import type { ProfileRef } from '../profile-hub/EmailStatus'
 import { PROVIDER_LABEL, type Mailbox, type ProviderId, type ProviderInfo } from './model'
@@ -32,10 +32,13 @@ interface Props {
   adding: ProviderId | null
   // the profiles that use each address, by lower-case address; undefined until they have loaded
   profiles: Map<string, ProfileRef[]> | undefined
+  // asks to remove a mailbox; the page confirms before anything happens
+  onRemove: (mailbox: Mailbox) => void
 }
 
 // All mailboxes, then each one. The + adds an Outlook or Gmail mailbox.
-export function MailboxList({ mailboxes, providers, value, onValueChange, onAdd, adding, profiles }: Props) {
+// Removing one is kept out of the way: right-click the mailbox.
+export function MailboxList({ mailboxes, providers, value, onValueChange, onAdd, adding, profiles, onRemove }: Props) {
   const row = (id: string, selected: boolean) =>
     `flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm ${selected ? 'bg-blue-50 font-semibold text-blue-900' : 'font-medium hover:bg-neutral-100'}`
 
@@ -78,8 +81,9 @@ export function MailboxList({ mailboxes, providers, value, onValueChange, onAdd,
         {mailboxes.map((mailbox) => {
           const owners = profiles?.get(mailbox.email.toLowerCase()) ?? []
           return (
+          <ContextMenu.Root key={mailbox.id}>
+          <ContextMenu.Trigger asChild>
           <button
-            key={mailbox.id}
             type="button"
             role="option"
             aria-selected={mailbox.id === value}
@@ -102,6 +106,17 @@ export function MailboxList({ mailboxes, providers, value, onValueChange, onAdd,
               </span>
             )}
           </button>
+          </ContextMenu.Trigger>
+          <ContextMenu.Portal>
+            <ContextMenu.Content className="z-50 min-w-48 rounded-md border border-neutral-200 bg-white p-1 text-sm shadow-lg">
+              <ContextMenu.Label className="max-w-64 truncate px-2 py-1 text-xs text-neutral-500">{mailbox.email}</ContextMenu.Label>
+              <ContextMenu.Item onSelect={() => onRemove(mailbox)} className="flex cursor-default items-center gap-2 rounded px-2 py-1.5 text-red-700 outline-none data-highlighted:bg-red-50">
+                <Trash2 className="size-4" />
+                Remove mailbox…
+              </ContextMenu.Item>
+            </ContextMenu.Content>
+          </ContextMenu.Portal>
+          </ContextMenu.Root>
           )
         })}
         {mailboxes.length === 0 && <p className="px-2 py-6 text-center text-sm text-neutral-500">No mailboxes yet. Add one with +.</p>}
