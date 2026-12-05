@@ -1,13 +1,19 @@
-import { RefreshCw, Search } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { useSearchParams } from 'react-router'
+import { RefreshCw, Search, UserRound } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { Link, useSearchParams } from 'react-router'
 import { useAuth } from '../auth'
 import { MailboxList, ProviderBadge } from '../components/emails/MailboxList'
 import { MessageList } from '../components/emails/MessageList'
 import { PROVIDER_LABEL, type Mailbox, type Message, type MessagePage, type ProviderId, type ProviderInfo } from '../components/emails/model'
 import { ConfirmButton, Reader } from '../components/emails/Reader'
+import { profilesByEmail } from '../components/profile-hub/EmailStatus'
+import { F } from '../components/profile-hub/model'
 import { button, StatusBadge, Tip } from '../components/ui'
+import { useRecords } from '../data'
 import { api, ApiError } from '../lib/api'
+
+// just enough of a profile to name it and know its addresses; no passwords
+const PROFILE_FIELDS = [F.name, F.fbUid, F.uid, F.profileId, F.fbEmail, F.fbEmailSource, F.mailboxEmail, F.recoveryEmail, F.original].join(',')
 
 // how often the open list checks for new emails
 const REFRESH_MS = 30_000
@@ -47,6 +53,11 @@ function Inbox() {
   const stopClear = useRef(false)
   // only the newest request's answer is shown
   const request = useRef(0)
+
+  // which profile each mailbox belongs to; the page works the same while this loads or if it fails
+  const profileList = useRecords('profiles', { fields: PROFILE_FIELDS })
+  const profiles = useMemo(() => (profileList.records ? profilesByEmail(profileList.records) : undefined), [profileList.records])
+  const profileNames = useMemo(() => new Map([...(profiles ?? [])].map(([address, owners]) => [address, owners.map((owner) => owner.name).join(', ')])), [profiles])
 
   const fail = useCallback(
     (err: Error, show: (message: string) => void) => (err instanceof ApiError && err.status === 401 ? expire() : show(err.message)),
@@ -212,7 +223,7 @@ function Inbox() {
       ) : (
         <div className="mt-4 flex max-w-[1500px] items-start gap-4">
           <div className="sticky top-6 h-[calc(100vh-7rem)]">
-            <MailboxList mailboxes={mailboxes} providers={providers} value={selected} onValueChange={choose} onAdd={add} adding={adding} />
+            <MailboxList mailboxes={mailboxes} providers={providers} value={selected} onValueChange={choose} onAdd={add} adding={adding} profiles={profiles} />
           </div>
 
           <div className="min-w-0 flex-1 space-y-3">
@@ -274,6 +285,17 @@ function Inbox() {
                     <ProviderBadge provider={mailbox.provider} />
                     <span className="min-w-0 truncate text-sm font-medium">{mailbox.email}</span>
                     <StatusBadge status={mailbox.ok ? 'Active' : 'Error'} />
+                    {profiles &&
+                      ((profiles.get(mailbox.email.toLowerCase()) ?? []).length ? (
+                        (profiles.get(mailbox.email.toLowerCase()) ?? []).map((owner) => (
+                          <Link key={owner.id} to={`/profile-hub?profile=${owner.id}`} className="inline-flex items-center gap-1 rounded-md bg-neutral-100 px-1.5 py-0.5 text-xs font-medium text-neutral-700 hover:bg-neutral-200 hover:text-neutral-900">
+                            <UserRound className="size-3" />
+                            {owner.name}
+                          </Link>
+                        ))
+                      ) : (
+                        <span className="text-xs text-neutral-400 italic">No profile uses this address</span>
+                      ))}
                     <span className="ml-auto flex items-center gap-2">
                       {!mailbox.ok && (
                         <button type="button" onClick={() => add(mailbox.provider)} disabled={adding !== null} className={button.primary}>
@@ -316,7 +338,7 @@ function Inbox() {
                       {q ? ' found' : ''}
                       {loadedMore ? ' · refresh for the newest' : updated ? ` · updated ${updated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
                     </p>
-                    <MessageList messages={messages} showMailbox={!selected && mailboxes.length > 1} onOpen={setOpen} />
+                    <MessageList messages={messages} showMailbox={!selected && mailboxes.length > 1} profileNames={profileNames} onOpen={setOpen} />
                     {hasMore && (
                       <div className="flex justify-center">
                         <button type="button" onClick={loadMore} disabled={loadingMore} className={button.secondary}>

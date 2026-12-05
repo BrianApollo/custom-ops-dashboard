@@ -16,11 +16,13 @@ interface Props {
   messages: Message[]
   // each row names its mailbox; pointless when only one is shown
   showMailbox: boolean
+  // the profile names that use each address, by lower-case address
+  profileNames: Map<string, string>
   onOpen: (message: Message) => void
 }
 
 // One row per email, newest first. Unread ones are bold with a blue dot.
-export function MessageList({ messages, showMailbox, onOpen }: Props) {
+export function MessageList({ messages, showMailbox, profileNames, onOpen }: Props) {
   return (
     <div className="divide-y divide-neutral-200 overflow-hidden rounded-lg border border-neutral-200 bg-white">
       {messages.map((message) => {
@@ -49,7 +51,10 @@ export function MessageList({ messages, showMailbox, onOpen }: Props) {
                   {showMailbox && (
                     <span className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-neutral-100 px-1.5 py-0.5 text-[11px] font-medium text-neutral-600">
                       <span className="size-1.5 shrink-0 rounded-full" style={{ background: `hsl(${hue(message.email)} 55% 50%)` }} />
-                      <span className="truncate">{message.email}</span>
+                      <span className="truncate">
+                        {profileNames.get(message.email.toLowerCase()) && <span className="font-semibold text-neutral-800">{profileNames.get(message.email.toLowerCase())} · </span>}
+                        {message.email}
+                      </span>
                     </span>
                   )}
                   {folder && <span className="inline-flex rounded-md px-1.5 py-0.5 text-[11px] font-medium text-neutral-600 ring-1 ring-neutral-300 ring-inset">{folder}</span>}

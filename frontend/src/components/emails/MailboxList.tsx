@@ -1,6 +1,7 @@
 import { Inbox, Plus } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
 import { Tip } from '../ui'
+import type { ProfileRef } from '../profile-hub/EmailStatus'
 import { PROVIDER_LABEL, type Mailbox, type ProviderId, type ProviderInfo } from './model'
 
 // a square icon button in the secondary style
@@ -29,10 +30,12 @@ interface Props {
   onAdd: (provider: ProviderId) => void
   // the provider whose sign-in address is being fetched
   adding: ProviderId | null
+  // the profiles that use each address, by lower-case address; undefined until they have loaded
+  profiles: Map<string, ProfileRef[]> | undefined
 }
 
 // All mailboxes, then each one. The + adds an Outlook or Gmail mailbox.
-export function MailboxList({ mailboxes, providers, value, onValueChange, onAdd, adding }: Props) {
+export function MailboxList({ mailboxes, providers, value, onValueChange, onAdd, adding, profiles }: Props) {
   const row = (id: string, selected: boolean) =>
     `flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm ${selected ? 'bg-blue-50 font-semibold text-blue-900' : 'font-medium hover:bg-neutral-100'}`
 
@@ -72,7 +75,9 @@ export function MailboxList({ mailboxes, providers, value, onValueChange, onAdd,
           </span>
           <span className="min-w-0 flex-1 truncate">All mailboxes</span>
         </button>
-        {mailboxes.map((mailbox) => (
+        {mailboxes.map((mailbox) => {
+          const owners = profiles?.get(mailbox.email.toLowerCase()) ?? []
+          return (
           <button
             key={mailbox.id}
             type="button"
@@ -83,14 +88,22 @@ export function MailboxList({ mailboxes, providers, value, onValueChange, onAdd,
             className={row(mailbox.id, mailbox.id === value)}
           >
             <ProviderBadge provider={mailbox.provider} />
-            <span className="min-w-0 flex-1 truncate">{mailbox.email}</span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate">{mailbox.email}</span>
+              {profiles && (
+                <span className={`block truncate text-[11px] font-normal ${owners.length ? 'text-neutral-500' : 'text-neutral-400 italic'}`}>
+                  {owners.length ? owners.map((owner) => owner.name).join(', ') : 'No profile'}
+                </span>
+              )}
+            </span>
             {!mailbox.ok && (
               <span className="inline-flex shrink-0 rounded-md bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap text-amber-800 ring-1 ring-amber-600/20 ring-inset">
                 Reconnect
               </span>
             )}
           </button>
-        ))}
+          )
+        })}
         {mailboxes.length === 0 && <p className="px-2 py-6 text-center text-sm text-neutral-500">No mailboxes yet. Add one with +.</p>}
       </div>
     </aside>

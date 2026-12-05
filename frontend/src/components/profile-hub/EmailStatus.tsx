@@ -3,7 +3,7 @@ import { Link } from 'react-router'
 import { text, type ApiRecord } from '../../lib/api'
 import { PROVIDER_LABEL, type Mailbox, type ProviderId, type ProviderInfo } from '../emails/model'
 import { Tip } from '../ui'
-import { F, fbEmailSource, parseOriginal, resolveFbEmail } from './model'
+import { displayName, F, fbEmailSource, parseOriginal, resolveFbEmail } from './model'
 
 // Whether a profile's email addresses are connected on the Emails page.
 
@@ -31,6 +31,19 @@ export function profileEmailState(record: ApiRecord, index: MailboxIndex): Email
   const states = emailsOf(record).map((address) => emailState(index, address))
   if (states.length === 0) return null
   return states.includes('broken') ? 'broken' : states.includes('missing') ? 'missing' : 'ok'
+}
+
+// The other way round, for the Emails page: which profiles use an address, by
+// lower-case address. The recovery email counts here too, so a connected
+// recovery mailbox still says whose it is.
+export type ProfileRef = { id: string; name: string }
+export function profilesByEmail(records: ApiRecord[]) {
+  const index = new Map<string, ProfileRef[]>()
+  for (const record of records) {
+    const addresses = new Set([...emailsOf(record), text(record, F.recoveryEmail).trim()].filter(Boolean).map((address) => address.toLowerCase()))
+    for (const address of addresses) index.set(address, [...(index.get(address) ?? []), { id: record.id, name: displayName(record) }])
+  }
+  return index
 }
 
 const DOT: Record<EmailState, { tone: string; label: string }> = {
