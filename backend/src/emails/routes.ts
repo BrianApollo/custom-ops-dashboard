@@ -8,6 +8,7 @@ import { isAdmin } from '../permissions'
 import { decrypt, encrypt, readState, signState } from './crypto'
 import { allMailboxes, forgetToken, oneMailbox, PROVIDERS, publicMailbox, upstream, withToken } from './mailboxes'
 import type { ProviderId } from './provider'
+import { allLinks, allRules, forgetMailboxRules, syncMailbox } from './rules'
 
 // The Emails page: every connected Outlook and Gmail mailbox in one inbox.
 // Emails are read from Microsoft or Google at the moment they are shown and
@@ -38,7 +39,11 @@ emailsOAuthRouter.get('/emails/oauth/:provider/callback', async (req, res) => {
   const state = await readState(req.query.state)
   // a sign-in started from a profile goes back to that profile
   const back = (key: string, value: string, extra: Record<string, string> = {}) =>
-    res.redirect(state?.profile ? `/profile-hub?${new URLSearchParams({ profile: state.profile, [key]: value, ...extra })}` : `/emails?${new URLSearchParams({ [key]: value })}`)
+    res.redirect(
+      state?.profile
+        ? `/profile-hub?${new URLSearchParams({ profile: state.profile, [key]: value, ...extra })}`
+        : `/emails?${new URLSearchParams({ ...(state?.view === 'rules' ? { view: 'rules' } : {}), [key]: value })}`,
+    )
   if (!isProvider(name) || !state || state.provider !== name) return back('connect_error', 'That sign-in link expired. Add the mailbox again.')
   if (param(req, 'error')) return back('connect_error', param(req, 'error_description') || param(req, 'error'))
   const code = param(req, 'code')
@@ -56,11 +61,11 @@ emailsOAuthRouter.get('/emails/oauth/:provider/callback', async (req, res) => {
     // connecting a mailbox that is already here renews its login
     await batch([
       sql(
-        `INSERT INTO mailboxes (id, provider, email, name, refresh_enc, access_enc, access_expires, status, created_at, refreshed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'ok', ?, ?)
+        `INSERT INTO mailboxes (id, provider, email, name, refresh_enc, access_enc, access_expires, status, created_at, refreshed_at, can_rules)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'ok', ?, ?, ?)
          ON CONFLICT (provider, email) DO UPDATE SET
            name = excluded.name, refresh_enc = excluded.refresh_enc, access_enc = excluded.access_enc,
-           access_expires = excluded.access_expires, status = 'ok', last_error = NULL, refreshed_at = excluded.refreshed_at`,
+           access_expires = excluded.access_expires, status = 'ok', last_error = NULL, refreshed_at = excluded.refreshed_at, can_rules = excluded.can_rules`,
         recordId(),
         name,
         who.email,
@@ -70,9 +75,16 @@ emailsOAuthRouter.get('/emails/oauth/:provider/callback', async (req, res) => {
         Math.floor(Date.now() / 1000) + (tokens.expires_in ?? 3600),
         at,
         at,
+        provider.hasRules(tokens.scope ?? '') ? 1 : 0,
       ),
       auditStatement(at, state.user, 'emails.connect', 'mailboxes', null, { provider: name, email: who.email }),
     ])
+    // the new mailbox gets the rules straight away; a failure here is retried by the page and the nightly run
+    const [saved] = (await allMailboxes()).filter((mailbox) => mailbox.provider === name && mailbox.email === who.email)
+    if (saved) {
+      forgetToken(saved.id)
+      await syncMailbox(saved).catch(() => undefined)
+    }
     // signing in to a different mailbox than the profile's still connects it; the profile page says so
     const other = state.hint && state.hint.toLowerCase() !== who.email.toLowerCase()
     return back('connected', who.email, other ? { expected: state.hint } : {})
@@ -219,7 +231,8 @@ emailsRouter.post('/emails/connect', async (req, res) => {
   const profile = param(req, 'profile')
   if (profile && !/^[A-Za-z0-9_-]{1,64}$/.test(profile)) throw badRequest('profile is not a profile id', 'profile')
   const state = await signState(
-    { provider: name, user: currentUser(res).id, nonce: crypto.randomUUID(), ...(hint ? { hint } : {}), ...(profile ? { profile } : {}) },
+    // `view=rules` brings a reconnect started on the rules view back to it
+    { provider: name, user: currentUser(res).id, nonce: crypto.randomUUID(), ...(hint ? { hint } : {}), ...(profile ? { profile } : {}), ...(param(req, 'view') === 'rules' ? { view: 'rules' } : {}) },
     600,
   )
   res.json({ url: provider.authUrl(state, callbackUrl(req, name), hint || undefined) })
@@ -238,8 +251,76 @@ emailsRouter.post('/emails/remove', async (req, res) => {
   const at = nowIso()
   await batch([
     sql('DELETE FROM mailboxes WHERE id = ?', mailbox.id),
+    ...forgetMailboxRules(mailbox.id),
     auditStatement(at, currentUser(res).id, 'emails.remove', 'mailboxes', mailbox.id, { provider: mailbox.provider, email: mailbox.email }),
   ])
   forgetToken(mailbox.id)
   res.json({ ok: true })
+})
+
+// ---------------------------------------------------------------- inbox rules
+
+const RULE_ACTIONS = ['delete', 'read']
+const text = (value: unknown) => (typeof value === 'string' ? value.trim().slice(0, 120) : '')
+
+// GET /emails/rules: every rule, how many mailboxes have it, and where it failed
+emailsRouter.get('/emails/rules', async (_req, res) => {
+  const [rules, links, mailboxes] = await Promise.all([allRules(), allLinks(), allMailboxes()])
+  const emails = new Map(mailboxes.map((mailbox) => [mailbox.id, mailbox.email]))
+  res.json({
+    mailboxes: mailboxes.map(publicMailbox),
+    rules: rules.map((rule) => {
+      const mine = links.filter((link) => link.rule_id === rule.id)
+      return {
+        id: rule.id,
+        from: rule.from_contains,
+        subject: rule.subject_contains,
+        body: rule.body_contains,
+        action: rule.action,
+        removing: rule.status === 'removing',
+        // ids of the mailboxes that have the rule set
+        applied: mine.filter((link) => link.provider_rule_id).map((link) => link.mailbox_id),
+        errors: mine.filter((link) => link.error).map((link) => ({ email: emails.get(link.mailbox_id) ?? '', error: link.error })),
+      }
+    }),
+  })
+})
+
+// POST /emails/rules {from, subject, body, action}: a new rule. The page then calls /emails/rules/sync per mailbox.
+emailsRouter.post('/emails/rules', async (req, res) => {
+  const body = (req.body ?? {}) as Record<string, unknown>
+  const [from, subject, bodyText] = [text(body.from), text(body.subject), text(body.body)]
+  const action = String(body.action)
+  if (!from && !subject && !bodyText) throw badRequest('Say what the email has to contain: a sender, a subject or a body text')
+  if (!RULE_ACTIONS.includes(action)) throw badRequest('action must be delete or read', 'action')
+  const same = (await allRules()).find((rule) => rule.status === 'active' && rule.from_contains === from && rule.subject_contains === subject && rule.body_contains === bodyText)
+  if (same) throw badRequest('There is already a rule with exactly these conditions')
+  const id = recordId()
+  const at = nowIso()
+  await batch([
+    sql('INSERT INTO email_rules (id, from_contains, subject_contains, body_contains, action, status, created_by, created_at) VALUES (?, ?, ?, ?, ?, \'active\', ?, ?)', id, from, subject, bodyText, action, currentUser(res).id, at),
+    auditStatement(at, currentUser(res).id, 'emails.rule.create', 'email_rules', id, { from, subject, body: bodyText, action }),
+  ])
+  res.json({ id })
+})
+
+// POST /emails/rules/remove?rule=: stop a rule. It leaves each mailbox on that mailbox's next sync.
+emailsRouter.post('/emails/rules/remove', async (req, res) => {
+  const id = param(req, 'rule')
+  const rule = (await allRules()).find((item) => item.id === id)
+  if (!rule) throw badRequest('That rule does not exist', 'rule')
+  const at = nowIso()
+  await batch([
+    sql("UPDATE email_rules SET status = 'removing' WHERE id = ?", id),
+    // never reached a mailbox: nothing to take out
+    sql("DELETE FROM email_rules WHERE id = ? AND NOT EXISTS (SELECT 1 FROM email_rule_mailboxes l WHERE l.rule_id = ? AND l.provider_rule_id IS NOT NULL)", id, id),
+    sql('DELETE FROM email_rule_mailboxes WHERE rule_id = ? AND provider_rule_id IS NULL', id),
+    auditStatement(at, currentUser(res).id, 'emails.rule.remove', 'email_rules', id, { from: rule.from_contains, subject: rule.subject_contains, body: rule.body_contains }),
+  ])
+  res.json({ ok: true })
+})
+
+// POST /emails/rules/sync?mailbox=: set the rules this mailbox is missing and take out the ones being removed
+emailsRouter.post('/emails/rules/sync', async (req, res) => {
+  res.json(await syncMailbox(await oneMailbox(param(req, 'mailbox'))))
 })

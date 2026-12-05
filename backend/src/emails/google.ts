@@ -1,11 +1,13 @@
 import { Buffer } from 'node:buffer'
 import { settings } from '../env'
-import { ProviderError, type Person, type Provider, type Tokens } from './provider'
+import { ProviderError, type EmailRule, type Person, type Provider, type Tokens } from './provider'
 
 // Gmail and Google Workspace mailboxes, through the Gmail API
 
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me'
-const SCOPE = 'openid email profile https://www.googleapis.com/auth/gmail.modify'
+// gmail.settings.basic is for inbox rules (Gmail calls them filters)
+const RULES_SCOPE = 'https://www.googleapis.com/auth/gmail.settings.basic'
+const SCOPE = `openid email profile https://www.googleapis.com/auth/gmail.modify ${RULES_SCOPE}`
 
 async function token(fields: Record<string, string>): Promise<Tokens> {
   const res = await fetch('https://oauth2.googleapis.com/token', {
@@ -135,6 +137,16 @@ export function readParts(payload?: Part) {
 
 const seconds = (message: GmailMessage) => Math.floor(Number(message.internalDate ?? 0) / 1000)
 
+// Gmail matches body text through its search box syntax; the quotes keep a phrase together
+const filterOf = (rule: EmailRule) => ({
+  criteria: {
+    ...(rule.from ? { from: rule.from } : {}),
+    ...(rule.subject ? { subject: rule.subject } : {}),
+    ...(rule.body ? { query: `"${rule.body.replace(/"/g, '')}"` } : {}),
+  } as Partial<Record<'from' | 'subject' | 'query', string>>,
+  action: rule.action === 'delete' ? { addLabelIds: ['TRASH'] } : { removeLabelIds: ['UNREAD'] },
+})
+
 export const google: Provider = {
   label: 'Gmail',
   clearBatchSize: 50,
@@ -154,7 +166,31 @@ export const google: Provider = {
     })}`,
 
   exchange: (code, redirect) => token({ grant_type: 'authorization_code', code, redirect_uri: redirect }),
+  // Google's refresh keeps whatever the sign-in allowed; there is nothing to ask for
   refresh: (refreshToken) => token({ grant_type: 'refresh_token', refresh_token: refreshToken }),
+
+  hasRules: (scope) => scope.split(/\s+/).includes(RULES_SCOPE),
+
+  async createRule(accessToken, rule) {
+    const filter = filterOf(rule)
+    try {
+      const created = await gmail<{ id: string }>(accessToken, '/settings/filters', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(filter) })
+      return created.id
+    } catch (err) {
+      // Gmail refuses a second filter with the same conditions; the one already there is ours to track
+      if (!(err instanceof ProviderError && /already exists/i.test(err.message))) throw err
+      const all = await gmail<{ filter?: { id: string; criteria?: Record<string, string> }[] }>(accessToken, '/settings/filters')
+      const same = (all.filter ?? []).find((f) => (['from', 'subject', 'query'] as const).every((key) => (f.criteria?.[key] ?? '') === (filter.criteria[key] ?? '')))
+      if (!same) throw err
+      return same.id
+    }
+  },
+
+  async deleteRule(accessToken, id) {
+    await gmail(accessToken, `/settings/filters/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch((err) => {
+      if (!(err instanceof ProviderError && err.status === 404)) throw err
+    })
+  },
 
   async revoke(refreshToken) {
     await fetch('https://oauth2.googleapis.com/revoke', {

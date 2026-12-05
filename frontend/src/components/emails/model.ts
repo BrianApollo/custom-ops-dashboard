@@ -9,6 +9,8 @@ export interface Mailbox {
   // false once Microsoft or Google has ended the login; it has to be added again
   ok: boolean
   error: string
+  // false until it is signed in again with the inbox-rules permission
+  rules: boolean
 }
 
 export interface ProviderInfo {

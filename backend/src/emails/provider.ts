@@ -9,6 +9,16 @@ export interface Tokens {
   // Microsoft sends a new one on every refresh; Google only on the first sign-in
   refresh_token?: string
   expires_in?: number
+  // what the sign-in allowed, space separated
+  scope?: string
+}
+
+// An inbox rule: an email matches when it has every text that is filled in
+export interface EmailRule {
+  from: string
+  subject: string
+  body: string
+  action: 'delete' | 'read'
 }
 
 export interface Person {
@@ -48,7 +58,8 @@ export interface Provider {
   // `hint` is the address the sign-in page should start with
   authUrl(state: string, redirect: string, hint?: string): string
   exchange(code: string, redirect: string): Promise<Tokens>
-  refresh(refreshToken: string): Promise<Tokens>
+  // `rules` says the login was given the inbox-rules permission, so the new token asks for it too
+  refresh(refreshToken: string, rules: boolean): Promise<Tokens>
   // ends the login at the provider, where that is possible
   revoke?(refreshToken: string): Promise<void>
   profile(token: string): Promise<{ email: string; name: string }>
@@ -58,6 +69,12 @@ export interface Provider {
   // to the mailbox's own Deleted Items or Trash, where it can still be recovered
   trash(token: string, id: string): Promise<void>
   clearBatch(token: string, size: number): Promise<{ found: number; moved: number; error: string }>
+  // whether a sign-in's `scope` includes setting inbox rules
+  hasRules(scope: string): boolean
+  // sets the rule inside the mailbox and returns the provider's id for it
+  createRule(token: string, rule: EmailRule): Promise<string>
+  // a rule that is already gone counts as removed
+  deleteRule(token: string, id: string): Promise<void>
 }
 
 // A failed call to the provider. `permanent` means the stored login is dead and

@@ -1,4 +1,4 @@
-import { RefreshCw, Search, UserRound } from 'lucide-react'
+import { ArrowLeft, Filter, RefreshCw, Search, UserRound } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { useAuth } from '../auth'
@@ -6,6 +6,7 @@ import { MailboxList, ProviderBadge } from '../components/emails/MailboxList'
 import { MessageList } from '../components/emails/MessageList'
 import { PROVIDER_LABEL, type Mailbox, type Message, type MessagePage, type ProviderId, type ProviderInfo } from '../components/emails/model'
 import { ConfirmButton, Reader } from '../components/emails/Reader'
+import { Rules } from '../components/emails/Rules'
 import { profilesByEmail } from '../components/profile-hub/EmailStatus'
 import { F } from '../components/profile-hub/model'
 import { button, StatusBadge, Tip } from '../components/ui'
@@ -25,6 +26,8 @@ function Inbox() {
   const { expire } = useAuth()
   const [params, setParams] = useSearchParams()
   const selected = params.get('mailbox') ?? ''
+  // the inbox rules, in place of the emails
+  const rulesView = params.get('view') === 'rules'
 
   const [mailboxes, setMailboxes] = useState<Mailbox[]>()
   const [providers, setProviders] = useState<ProviderInfo[]>([])
@@ -106,10 +109,10 @@ function Inbox() {
   }, [load])
 
   useEffect(() => {
-    if (loadedMore || open || clearing) return
+    if (loadedMore || open || clearing || rulesView) return
     const timer = setInterval(() => void load(true), REFRESH_MS)
     return () => clearInterval(timer)
-  }, [load, loadedMore, open, clearing])
+  }, [load, loadedMore, open, clearing, rulesView])
 
   // back from Microsoft or Google: say how it went, then tidy the address
   useEffect(() => {
@@ -117,7 +120,7 @@ function Inbox() {
     const problem = params.get('connect_error')
     if (!connected && !problem) return
     setNotice(problem ? { tone: 'bad', text: `Mailbox not connected: ${problem}` } : { tone: 'good', text: `${connected} is connected.` })
-    setParams({}, { replace: true })
+    setParams(params.get('view') === 'rules' ? { view: 'rules' } : {}, { replace: true })
   }, [params, setParams])
 
   function choose(id: string) {
@@ -151,10 +154,11 @@ function Inbox() {
       .finally(() => setLoadingMore(false))
   }
 
-  function add(provider: ProviderId) {
+  // `hint` starts the sign-in page on that address
+  function add(provider: ProviderId, hint?: string) {
     setAdding(provider)
     setNotice(undefined)
-    api<{ url: string }>(`/emails/connect?provider=${provider}`, { method: 'POST' })
+    api<{ url: string }>(`/emails/connect?${new URLSearchParams({ provider, ...(hint ? { hint } : {}), ...(rulesView ? { view: 'rules' } : {}) })}`, { method: 'POST' })
       .then((res) => window.location.assign(res.url))
       .catch((err: Error) => {
         setAdding(null)
@@ -215,15 +219,37 @@ function Inbox() {
   return (
     <>
       <div className="flex max-w-[1500px] flex-wrap items-start justify-between gap-4">
-        <h1 className="text-2xl font-semibold tracking-tight">Emails</h1>
-        <Tip label="Refresh">
-          <button onClick={() => void load()} disabled={loading} aria-label="Refresh" className={button.icon}>
-            <RefreshCw className={`size-4 ${loading ? 'animate-spin' : ''}`} />
-          </button>
-        </Tip>
+        <h1 className="text-2xl font-semibold tracking-tight">{rulesView ? 'Email rules' : 'Emails'}</h1>
+        <div className="flex items-center gap-2">
+          {rulesView ? (
+            <button type="button" onClick={() => setParams(selected ? { mailbox: selected } : {}, { replace: true })} className={button.secondary}>
+              <ArrowLeft className="size-4" />
+              Back to emails
+            </button>
+          ) : (
+            <>
+              <button type="button" onClick={() => setParams({ view: 'rules' }, { replace: true })} className={button.secondary}>
+                <Filter className="size-4" />
+                Rules
+              </button>
+              <Tip label="Refresh">
+                <button onClick={() => void load()} disabled={loading} aria-label="Refresh" className={button.icon}>
+                  <RefreshCw className={`size-4 ${loading ? 'animate-spin' : ''}`} />
+                </button>
+              </Tip>
+            </>
+          )}
+        </div>
       </div>
 
-      {!mailboxes ? (
+      {rulesView ? (
+        <div className="mt-4 space-y-3">
+          {notice && (
+            <p className={`max-w-[1100px] rounded-md px-3 py-2 text-sm ring-1 ring-inset ${notice.tone === 'good' ? 'bg-emerald-50 text-emerald-800 ring-emerald-600/20' : 'bg-red-50 text-red-800 ring-red-600/20'}`}>{notice.text}</p>
+          )}
+          <Rules onReconnect={add} reconnecting={adding !== null} onExpired={expire} />
+        </div>
+      ) : !mailboxes ? (
         <p className={`mt-6 text-sm ${error ? 'text-red-700' : 'text-neutral-500'}`}>{error ? `Could not load the mailboxes: ${error}` : 'Loading…'}</p>
       ) : (
         <div className="mt-4 flex max-w-[1500px] items-start gap-4">

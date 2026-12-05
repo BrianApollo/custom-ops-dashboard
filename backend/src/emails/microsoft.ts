@@ -1,11 +1,13 @@
 import { settings } from '../env'
-import { ProviderError, type Person, type Provider, type Tokens } from './provider'
+import { ProviderError, type EmailRule, type Person, type Provider, type Tokens } from './provider'
 
 // Outlook, Hotmail and Microsoft 365 mailboxes, through Microsoft Graph
 
 const GRAPH = 'https://graph.microsoft.com/v1.0'
 const LOGIN = 'https://login.microsoftonline.com/common/oauth2/v2.0'
 const SCOPE = 'offline_access openid email profile User.Read Mail.ReadWrite'
+// inbox rules; mailboxes connected before rules existed do not have it until they are reconnected
+const RULES_SCOPE = 'MailboxSettings.ReadWrite'
 // ImmutableId: an email keeps its id when it moves folder. The body comes as HTML so the reader can show it.
 const PREFER = 'IdType="ImmutableId", outlook.body-content-type="html"'
 
@@ -13,7 +15,7 @@ async function token(fields: Record<string, string>): Promise<Tokens> {
   const res = await fetch(`${LOGIN}/token`, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ client_id: settings.MS_CLIENT_ID ?? '', client_secret: settings.MS_CLIENT_SECRET ?? '', scope: SCOPE, ...fields }),
+    body: new URLSearchParams({ client_id: settings.MS_CLIENT_ID ?? '', client_secret: settings.MS_CLIENT_SECRET ?? '', ...fields }),
   })
   const body = (await res.json().catch(() => ({}))) as Tokens & { error?: string; error_description?: string }
   if (!res.ok) {
@@ -100,6 +102,9 @@ const people = (list?: Recipient[]) =>
     .join(', ')
 const seconds = (iso: string) => Math.floor(Date.parse(iso) / 1000)
 
+const ruleName = (rule: EmailRule) =>
+  [rule.from && `from ${rule.from}`, rule.subject && `subject ${rule.subject}`, rule.body && `body ${rule.body}`].filter(Boolean).join(', ') + (rule.action === 'delete' ? ' -> delete' : ' -> read')
+
 export const microsoft: Provider = {
   label: 'Outlook',
   // Graph allows 20 calls in one batch request
@@ -112,14 +117,38 @@ export const microsoft: Provider = {
       response_type: 'code',
       redirect_uri: redirect,
       response_mode: 'query',
-      scope: SCOPE,
+      scope: `${SCOPE} ${RULES_SCOPE}`,
       state,
       // with an address to start from, the account picker is skipped
       ...(hint ? { login_hint: hint } : { prompt: 'select_account' }),
     })}`,
 
-  exchange: (code, redirect) => token({ grant_type: 'authorization_code', code, redirect_uri: redirect }),
-  refresh: (refreshToken) => token({ grant_type: 'refresh_token', refresh_token: refreshToken }),
+  exchange: (code, redirect) => token({ grant_type: 'authorization_code', code, redirect_uri: redirect, scope: `${SCOPE} ${RULES_SCOPE}` }),
+  // asking for a permission the login never had would fail the refresh, so rules are only asked for where they were given
+  refresh: (refreshToken, rules) => token({ grant_type: 'refresh_token', refresh_token: refreshToken, scope: rules ? `${SCOPE} ${RULES_SCOPE}` : SCOPE }),
+
+  hasRules: (scope) => scope.toLowerCase().includes(RULES_SCOPE.toLowerCase()),
+
+  async createRule(accessToken, rule) {
+    const created = await post<{ id: string }>(accessToken, '/me/mailFolders/inbox/messageRules', {
+      displayName: `Media Ops: ${ruleName(rule)}`.slice(0, 250),
+      sequence: 1,
+      isEnabled: true,
+      conditions: {
+        ...(rule.from ? { senderContains: [rule.from] } : {}),
+        ...(rule.subject ? { subjectContains: [rule.subject] } : {}),
+        ...(rule.body ? { bodyContains: [rule.body] } : {}),
+      },
+      actions: rule.action === 'delete' ? { delete: true, stopProcessingRules: true } : { markAsRead: true },
+    })
+    return created.id
+  },
+
+  async deleteRule(accessToken, id) {
+    await graph(accessToken, `/me/mailFolders/inbox/messageRules/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch((err) => {
+      if (!(err instanceof ProviderError && err.status === 404)) throw err
+    })
+  },
 
   async profile(accessToken) {
     const me = await graph<{ mail?: string; userPrincipalName?: string; displayName?: string }>(accessToken, '/me?$select=mail,userPrincipalName,displayName')

@@ -1,4 +1,4 @@
-import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import { users } from './tables'
 
 // Tables the backend needs for itself; none of these exist in Airtable.
@@ -85,6 +85,37 @@ export const mailboxes = sqliteTable(
     lastError: text('last_error'),
     createdAt: text('created_at').notNull(),
     refreshedAt: text('refreshed_at'),
+    // 1 when the sign-in also allowed setting inbox rules (src/emails/rules.ts)
+    canRules: integer('can_rules').notNull().default(0),
   },
   (t) => [uniqueIndex('idx_mailboxes_provider_email').on(t.provider, t.email)],
+)
+
+// Inbox rules written once on the Emails page and set inside every connected
+// mailbox, so Outlook or Gmail applies them itself as mail arrives.
+export const emailRules = sqliteTable('email_rules', {
+  id: text('id').primaryKey(),
+  // an email matches when it has every text that is filled in
+  fromContains: text('from_contains').notNull().default(''),
+  subjectContains: text('subject_contains').notNull().default(''),
+  bodyContains: text('body_contains').notNull().default(''),
+  // delete (to Deleted Items / Trash) or read (mark as read)
+  action: text('action').notNull(),
+  // active, or removing while it is still being taken out of mailboxes
+  status: text('status').notNull().default('active'),
+  createdBy: text('created_by'),
+  createdAt: text('created_at').notNull(),
+})
+
+// One row per rule per mailbox: the id the provider gave the rule there, or why it could not be set
+export const emailRuleMailboxes = sqliteTable(
+  'email_rule_mailboxes',
+  {
+    ruleId: text('rule_id').notNull(),
+    mailboxId: text('mailbox_id').notNull(),
+    providerRuleId: text('provider_rule_id'),
+    error: text('error'),
+    syncedAt: text('synced_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.ruleId, t.mailboxId] })],
 )

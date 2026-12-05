@@ -22,6 +22,8 @@ export interface Mailbox {
   // ok, or reconnect when the provider has ended the login
   status: string
   last_error: string | null
+  // 1 when the sign-in also allowed setting inbox rules
+  can_rules: number
 }
 
 const now = () => Math.floor(Date.now() / 1000)
@@ -41,6 +43,8 @@ export const publicMailbox = (mailbox: Mailbox | Row) => ({
   provider: mailbox.provider as ProviderId,
   ok: mailbox.status === 'ok',
   error: mailbox.status === 'ok' ? '' : ((mailbox.last_error as string | null) ?? ''),
+  // false until the mailbox is signed in again with the inbox-rules permission
+  rules: Boolean(mailbox.can_rules),
 })
 
 // mailbox id -> a token that still works, so most requests skip the database write
@@ -52,7 +56,7 @@ export const forgetToken = (id: string) => tokenCache.delete(id)
 export async function refreshMailbox(mailbox: Mailbox) {
   let tokens
   try {
-    tokens = await PROVIDERS[mailbox.provider].refresh(await decrypt(mailbox.refresh_enc))
+    tokens = await PROVIDERS[mailbox.provider].refresh(await decrypt(mailbox.refresh_enc), Boolean(mailbox.can_rules))
   } catch (err) {
     if (err instanceof ProviderError && err.permanent) {
       await sql("UPDATE mailboxes SET status = 'reconnect', last_error = ? WHERE id = ?", err.message.slice(0, 300), mailbox.id).run()

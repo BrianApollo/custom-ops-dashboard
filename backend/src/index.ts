@@ -1,6 +1,7 @@
 import { httpServerHandler } from 'cloudflare:node'
 import { app } from './app'
 import { refreshMailboxLogins } from './emails/mailboxes'
+import { syncAllRules } from './emails/rules'
 import { runNightly } from './executor/nightly'
 import { PROFILE_CRONS, startProfileJob } from './executor/profiles'
 
@@ -22,7 +23,7 @@ export default {
     ctx.waitUntil(
       job
         ? startProfileJob(job, new Date(controller.scheduledTime)).then(() => undefined)
-        : Promise.allSettled([runNightly(), refreshMailboxLogins()]).then(() => undefined),
+        : Promise.allSettled([runNightly(), refreshMailboxLogins().then(syncAllRules)]).then(() => undefined),
     )
   },
 } satisfies ExportedHandler
