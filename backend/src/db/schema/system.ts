@@ -1,4 +1,4 @@
-import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import { users } from './tables'
 
 // Tables the backend needs for itself; none of these exist in Airtable.
@@ -64,3 +64,27 @@ export const idempotencyKeys = sqliteTable('idempotency_keys', {
   recordIds: text('record_ids').notNull(),
   createdAt: text('created_at').notNull(),
 })
+
+// Mailboxes connected on the Emails page (src/emails). The emails themselves
+// stay with Microsoft or Google; only the login for each mailbox is kept.
+export const mailboxes = sqliteTable(
+  'mailboxes',
+  {
+    id: text('id').primaryKey(),
+    // microsoft or google
+    provider: text('provider').notNull(),
+    email: text('email').notNull(),
+    name: text('name'),
+    // the long-lived login and the short-lived token made from it, both encrypted with EMAILS_TOKEN_KEY
+    refreshEnc: text('refresh_enc').notNull(),
+    accessEnc: text('access_enc'),
+    // unix seconds
+    accessExpires: integer('access_expires').notNull().default(0),
+    // ok, or reconnect once the provider has ended the login
+    status: text('status').notNull().default('ok'),
+    lastError: text('last_error'),
+    createdAt: text('created_at').notNull(),
+    refreshedAt: text('refreshed_at'),
+  },
+  (t) => [uniqueIndex('idx_mailboxes_provider_email').on(t.provider, t.email)],
+)

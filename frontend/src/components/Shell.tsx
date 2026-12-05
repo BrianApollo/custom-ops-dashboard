@@ -7,6 +7,7 @@ import {
   IdCard,
   LayoutDashboard,
   LogOut,
+  Mail,
   Network,
   Package,
   SlidersHorizontal,
@@ -28,6 +29,7 @@ const NAV: { to: string; label: string; icon: LucideIcon }[] = [
   { to: '/rules', label: 'Rules', icon: Gavel },
   { to: '/infrastructure', label: 'Infrastructure', icon: Network },
   { to: '/profile-hub', label: 'Profile Hub', icon: IdCard },
+  { to: '/emails', label: 'Emails', icon: Mail },
   { to: '/users', label: 'Users', icon: Users },
 ]
 

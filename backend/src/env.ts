@@ -38,6 +38,14 @@ export const settings = env as typeof env & {
   TEAM_TIME_ZONE?: string
   // the bucket's r2.dev address, tried when Facebook cannot fetch a video from the main domain
   STORAGE_FALLBACK_URL?: string
+  // the Emails page (src/emails): 32 random bytes, base64, that encrypt the stored mailbox logins
+  EMAILS_TOKEN_KEY?: string
+  // the Azure app registration that signs Outlook and Hotmail mailboxes in
+  MS_CLIENT_ID?: string
+  MS_CLIENT_SECRET?: string
+  // the Google Cloud OAuth client that signs Gmail mailboxes in
+  GOOGLE_CLIENT_ID?: string
+  GOOGLE_CLIENT_SECRET?: string
   // only ever set by tests, to send Facebook calls to a stand-in server
   FACEBOOK_GRAPH_URL?: string
 }

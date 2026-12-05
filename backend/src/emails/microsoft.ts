@@ -1,0 +1,216 @@
+import { settings } from '../env'
+import { ProviderError, type Person, type Provider, type Tokens } from './provider'
+
+// Outlook, Hotmail and Microsoft 365 mailboxes, through Microsoft Graph
+
+const GRAPH = 'https://graph.microsoft.com/v1.0'
+const LOGIN = 'https://login.microsoftonline.com/common/oauth2/v2.0'
+const SCOPE = 'offline_access openid email profile User.Read Mail.ReadWrite'
+// ImmutableId: an email keeps its id when it moves folder. The body comes as HTML so the reader can show it.
+const PREFER = 'IdType="ImmutableId", outlook.body-content-type="html"'
+
+async function token(fields: Record<string, string>): Promise<Tokens> {
+  const res = await fetch(`${LOGIN}/token`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: settings.MS_CLIENT_ID ?? '', client_secret: settings.MS_CLIENT_SECRET ?? '', scope: SCOPE, ...fields }),
+  })
+  const body = (await res.json().catch(() => ({}))) as Tokens & { error?: string; error_description?: string }
+  if (!res.ok) {
+    // invalid_grant: the stored login is dead (password changed, access removed, expired)
+    const permanent = body.error === 'invalid_grant' || body.error === 'interaction_required'
+    throw new ProviderError(body.error_description?.split('\n')[0] ?? `Microsoft sign-in error ${res.status}`, res.status, permanent)
+  }
+  return body
+}
+
+async function graph<T>(accessToken: string, path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path.startsWith('http') ? path : GRAPH + path, {
+    ...init,
+    headers: { Authorization: `Bearer ${accessToken}`, Prefer: PREFER, ...init?.headers },
+  })
+  if (res.status === 204) return {} as T
+  const body = (await res.json().catch(() => ({}))) as { error?: { message?: string } }
+  if (!res.ok) throw new ProviderError(body.error?.message ?? `Microsoft error ${res.status}`, res.status)
+  return body as T
+}
+
+const post = <T>(accessToken: string, path: string, body: unknown) =>
+  graph<T>(accessToken, path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+
+interface BatchResponse {
+  responses?: { id: string; status: number; body?: { id?: string; value?: { id: string; displayName: string }[]; error?: { message?: string } } }[]
+}
+
+interface Folders {
+  at: number
+  names: Record<string, string>
+  trash: string
+}
+
+// Folder names and the id of Deleted Items, fetched in one request and kept for 10 minutes
+const folderCache = new Map<string, Folders>()
+
+async function folders(accessToken: string, mailboxId: string) {
+  const hit = folderCache.get(mailboxId)
+  if (hit && Date.now() - hit.at < 600_000) return hit
+  const out: Folders = { at: Date.now(), names: {}, trash: '' }
+  try {
+    const batch = await post<BatchResponse>(accessToken, '/$batch', {
+      requests: [
+        { id: 'all', method: 'GET', url: '/me/mailFolders?$top=100&$select=id,displayName', headers: { Prefer: PREFER } },
+        { id: 'trash', method: 'GET', url: '/me/mailFolders/deleteditems?$select=id', headers: { Prefer: PREFER } },
+      ],
+    })
+    for (const res of batch.responses ?? []) {
+      if (res.status >= 300 || !res.body) continue
+      if (res.id === 'all') for (const folder of res.body.value ?? []) out.names[folder.id] = folder.displayName
+      else out.trash = res.body.id ?? ''
+    }
+  } catch {
+    // folder names are a nicety; the list still works without them
+  }
+  folderCache.set(mailboxId, out)
+  return out
+}
+
+interface Recipient {
+  emailAddress?: { name?: string; address?: string }
+}
+
+interface GraphMessage {
+  id: string
+  subject?: string
+  from?: Recipient
+  toRecipients?: Recipient[]
+  ccRecipients?: Recipient[]
+  receivedDateTime: string
+  bodyPreview?: string
+  isRead?: boolean
+  parentFolderId?: string
+  hasAttachments?: boolean
+  body?: { contentType?: string; content?: string }
+}
+
+const person = (recipient?: Recipient): Person => ({ name: recipient?.emailAddress?.name ?? '', email: recipient?.emailAddress?.address ?? '' })
+const people = (list?: Recipient[]) =>
+  (list ?? [])
+    .map(person)
+    .map((p) => (p.name && p.name !== p.email ? `${p.name} <${p.email}>` : p.email))
+    .join(', ')
+const seconds = (iso: string) => Math.floor(Date.parse(iso) / 1000)
+
+export const microsoft: Provider = {
+  label: 'Outlook',
+  // Graph allows 20 calls in one batch request
+  clearBatchSize: 20,
+  configured: () => Boolean(settings.MS_CLIENT_ID && settings.MS_CLIENT_SECRET),
+
+  authUrl: (state, redirect) =>
+    `${LOGIN}/authorize?${new URLSearchParams({
+      client_id: settings.MS_CLIENT_ID ?? '',
+      response_type: 'code',
+      redirect_uri: redirect,
+      response_mode: 'query',
+      scope: SCOPE,
+      state,
+      prompt: 'select_account',
+    })}`,
+
+  exchange: (code, redirect) => token({ grant_type: 'authorization_code', code, redirect_uri: redirect }),
+  refresh: (refreshToken) => token({ grant_type: 'refresh_token', refresh_token: refreshToken }),
+
+  async profile(accessToken) {
+    const me = await graph<{ mail?: string; userPrincipalName?: string; displayName?: string }>(accessToken, '/me?$select=mail,userPrincipalName,displayName')
+    return { email: (me.mail ?? me.userPrincipalName ?? '').toLowerCase(), name: me.displayName ?? '' }
+  },
+
+  async list(accessToken, mailboxId, { q, before, size }) {
+    const known = await folders(accessToken, mailboxId)
+    const select = 'id,subject,from,receivedDateTime,bodyPreview,isRead,parentFolderId'
+    let page: { value?: GraphMessage[] }
+    if (q) {
+      page = await graph(accessToken, `/me/messages?${new URLSearchParams({ $search: `"${q.replace(/"/g, '')}"`, $top: String(size), $select: select })}`)
+    } else {
+      const run = (filter: string) =>
+        graph<{ value?: GraphMessage[] }>(
+          accessToken,
+          `/me/messages?${new URLSearchParams({ $filter: filter, $orderby: 'receivedDateTime desc', $top: String(size), $select: select })}`,
+        )
+      const byDate = `receivedDateTime lt ${before ? new Date(before * 1000).toISOString() : '2100-01-01T00:00:00Z'}`
+      try {
+        // Deleted Items is left out at the source, so a cleared inbox does not fill the page with deleted emails
+        page = await run(known.trash ? `${byDate} and parentFolderId ne '${known.trash}'` : byDate)
+      } catch (err) {
+        if (!(err instanceof ProviderError && err.status === 400 && known.trash)) throw err
+        page = await run(byDate)
+      }
+    }
+    const raw = page.value ?? []
+    return {
+      full: raw.length === size,
+      rows: raw
+        .filter((m) => !known.trash || m.parentFolderId !== known.trash)
+        .map((m) => ({
+          id: m.id,
+          subject: m.subject || '(no subject)',
+          from: person(m.from),
+          date: seconds(m.receivedDateTime),
+          snippet: m.bodyPreview ?? '',
+          unread: m.isRead === false,
+          folder: known.names[m.parentFolderId ?? ''] ?? '',
+        })),
+    }
+  },
+
+  async get(accessToken, id) {
+    const path = `/me/messages/${encodeURIComponent(id)}`
+    const m = await graph<GraphMessage>(accessToken, `${path}?$select=subject,from,toRecipients,ccRecipients,receivedDateTime,body,hasAttachments`)
+    let attachments: string[] = []
+    if (m.hasAttachments) {
+      try {
+        const list = await graph<{ value?: { name?: string; isInline?: boolean }[] }>(accessToken, `${path}/attachments?$select=name,isInline`)
+        attachments = (list.value ?? []).filter((a) => !a.isInline).map((a) => a.name || 'attachment')
+      } catch {
+        // the email still opens without the attachment names
+      }
+    }
+    const isText = m.body?.contentType === 'text'
+    return {
+      subject: m.subject || '(no subject)',
+      from: people(m.from ? [m.from] : []),
+      to: people(m.toRecipients),
+      cc: people(m.ccRecipients),
+      date: seconds(m.receivedDateTime),
+      html: isText ? null : (m.body?.content ?? ''),
+      text: isText ? (m.body?.content ?? '') : null,
+      attachments,
+    }
+  },
+
+  async trash(accessToken, id) {
+    await post(accessToken, `/me/messages/${encodeURIComponent(id)}/move`, { destinationId: 'deleteditems' })
+  },
+
+  async clearBatch(accessToken, size) {
+    const page = await graph<{ value?: { id: string }[] }>(accessToken, `/me/mailFolders/inbox/messages?$top=${size}&$select=id`)
+    const ids = (page.value ?? []).map((m) => m.id)
+    if (ids.length === 0) return { found: 0, moved: 0, error: '' }
+    const batch = await post<BatchResponse>(accessToken, '/$batch', {
+      requests: ids.map((id, index) => ({
+        id: String(index),
+        method: 'POST',
+        url: `/me/messages/${encodeURIComponent(id)}/move`,
+        headers: { 'Content-Type': 'application/json' },
+        body: { destinationId: 'deleteditems' },
+      })),
+    })
+    let moved = 0
+    let error = ''
+    for (const res of batch.responses ?? []) {
+      if (res.status < 300) moved++
+      else error = res.body?.error?.message ?? `Microsoft error ${res.status}`
+    }
+    return { found: ids.length, moved, error }
+  },
+}

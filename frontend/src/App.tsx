@@ -4,6 +4,7 @@ import { AuthProvider } from './auth'
 import { Shell } from './components/Shell'
 import { CampaignView } from './pages/CampaignView'
 import { EditorPortal } from './pages/EditorPortal'
+import { Emails } from './pages/Emails'
 import { Infrastructure } from './pages/Infrastructure'
 import { Login } from './pages/Login'
 import { Manage } from './pages/Manage'
@@ -32,6 +33,7 @@ export function App() {
               <Route path="rules" element={<Rules />} />
               <Route path="infrastructure" element={<Infrastructure />} />
               <Route path="profile-hub" element={<ProfileHub />} />
+              <Route path="emails" element={<Emails />} />
               <Route path="users" element={<Users />} />
               <Route path="videos" element={<EditorPortal />} />
             </Route>

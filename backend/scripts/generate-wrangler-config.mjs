@@ -32,6 +32,11 @@ const WORKER_VARS = [
   'FACEBOOK_SYSTEM_USER_CONFIG_ID',
   'TEAM_TIME_ZONE',
   'STORAGE_FALLBACK_URL',
+  'EMAILS_TOKEN_KEY',
+  'MS_CLIENT_ID',
+  'MS_CLIENT_SECRET',
+  'GOOGLE_CLIENT_ID',
+  'GOOGLE_CLIENT_SECRET',
 ]
 
 const root = new URL('../', import.meta.url)

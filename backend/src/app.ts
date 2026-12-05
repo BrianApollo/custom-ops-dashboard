@@ -2,6 +2,7 @@ import express, { Router, type RequestHandler } from 'express'
 import { authRouter } from './auth/routes'
 import { authenticate } from './auth/session'
 import { dataRouter } from './data/routes'
+import { emailsOAuthRouter, emailsRouter } from './emails/routes'
 import { settings } from './env'
 import { executorRouter } from './executor/routes'
 import { facebookRouter } from './facebook/routes'
@@ -52,6 +53,8 @@ api.use((req, res, next) => {
   next()
 })
 api.use('/auth', authRouter)
+// the return from a mailbox sign-in; it checks its own signed state (src/emails/routes.ts)
+api.use(emailsOAuthRouter)
 api.use(authenticate)
 api.use('/data', dataRouter)
 api.use('/users', usersRouter)
@@ -65,6 +68,7 @@ api.use(scriptsRouter)
 api.use(videosRouter)
 api.use(imagesRouter)
 api.use(overviewRouter)
+api.use(emailsRouter)
 api.use('/import', importRouter)
 api.use('/facebook', facebookRouter)
 api.use('/executor', executorRouter)

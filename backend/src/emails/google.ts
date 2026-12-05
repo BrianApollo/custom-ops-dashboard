@@ -1,0 +1,241 @@
+import { Buffer } from 'node:buffer'
+import { settings } from '../env'
+import { ProviderError, type Person, type Provider, type Tokens } from './provider'
+
+// Gmail and Google Workspace mailboxes, through the Gmail API
+
+const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me'
+const SCOPE = 'openid email profile https://www.googleapis.com/auth/gmail.modify'
+
+async function token(fields: Record<string, string>): Promise<Tokens> {
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: settings.GOOGLE_CLIENT_ID ?? '', client_secret: settings.GOOGLE_CLIENT_SECRET ?? '', ...fields }),
+  })
+  const body = (await res.json().catch(() => ({}))) as Tokens & { error?: string; error_description?: string }
+  if (!res.ok) {
+    // invalid_grant: the login expired or access was removed
+    throw new ProviderError(body.error_description ?? body.error ?? `Google sign-in error ${res.status}`, res.status, body.error === 'invalid_grant')
+  }
+  return body
+}
+
+async function gmail<T>(accessToken: string, path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(GMAIL + path, { ...init, headers: { Authorization: `Bearer ${accessToken}`, ...init?.headers } })
+  const body = (await res.json().catch(() => ({}))) as { error?: { message?: string } }
+  if (!res.ok) throw new ProviderError(body.error?.message ?? `Gmail error ${res.status}`, res.status)
+  return body as T
+}
+
+interface Call {
+  method: 'GET' | 'POST'
+  path: string
+}
+
+interface BatchAnswer<T> {
+  status: number
+  body: T | null
+}
+
+// Several Gmail calls travel as one multipart request
+export function buildBatch(calls: Call[], boundary: string) {
+  const parts = calls.map((call, index) => `--${boundary}\r\nContent-Type: application/http\r\nContent-ID: <c${index}>\r\n\r\n${call.method} ${call.path}\r\n\r\n`)
+  return `${parts.join('')}--${boundary}--`
+}
+
+// The answers, in the order the calls were sent. A call with no answer has status 0.
+export function parseBatch<T>(text: string, boundary: string, count: number): BatchAnswer<T>[] {
+  const out: BatchAnswer<T>[] = Array.from({ length: count }, () => ({ status: 0, body: null }))
+  for (const part of text.split(`--${boundary}`)) {
+    const id = /Content-ID:\s*<response-c(\d+)>/i.exec(part)
+    const http = /HTTP\/[\d.]+\s+(\d{3})/.exec(part)
+    if (!id || !http) continue
+    const rest = part.slice(http.index)
+    const from = rest.indexOf('{')
+    const to = rest.lastIndexOf('}')
+    let body: T | null = null
+    if (from !== -1 && to > from) {
+      try {
+        body = JSON.parse(rest.slice(from, to + 1)) as T
+      } catch {
+        body = null
+      }
+    }
+    out[Number(id[1])] = { status: Number(http[1]), body }
+  }
+  return out
+}
+
+async function batch<T>(accessToken: string, calls: Call[]) {
+  const boundary = `batch_${crypto.randomUUID().replace(/-/g, '')}`
+  const res = await fetch('https://gmail.googleapis.com/batch/gmail/v1', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}`, 'content-type': `multipart/mixed; boundary=${boundary}` },
+    body: buildBatch(calls, boundary),
+  })
+  if (!res.ok) throw new ProviderError(`Gmail error ${res.status}`, res.status)
+  const answerBoundary = /boundary=("?)([^";]+)\1/i.exec(res.headers.get('content-type') ?? '')
+  if (!answerBoundary) throw new ProviderError('Gmail sent an answer that could not be read')
+  return parseBatch<T>(await res.text(), answerBoundary[2], calls.length)
+}
+
+interface Part {
+  mimeType?: string
+  filename?: string
+  headers?: { name: string; value: string }[]
+  body?: { data?: string }
+  parts?: Part[]
+}
+
+interface GmailMessage {
+  id: string
+  internalDate?: string
+  snippet?: string
+  labelIds?: string[]
+  payload?: Part
+  error?: { message?: string }
+}
+
+const header = (message: GmailMessage, name: string) => message.payload?.headers?.find((h) => h.name.toLowerCase() === name)?.value ?? ''
+
+// `Jane Doe <jane@x.com>` -> { name, email }
+export function parseFrom(value: string): Person {
+  const match = /^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/.exec(value)
+  return match ? { name: match[1].trim(), email: match[2].trim() } : { name: '', email: value.trim() }
+}
+
+const folderOf = (labels: string[]) => (labels.includes('INBOX') ? 'Inbox' : labels.includes('SPAM') ? 'Spam' : labels.includes('SENT') ? 'Sent' : '')
+
+function decodePart(part: Part) {
+  if (!part.body?.data) return ''
+  const bytes = Buffer.from(part.body.data, 'base64url')
+  const type = part.headers?.find((h) => h.name.toLowerCase() === 'content-type')?.value ?? ''
+  const charset = /charset="?([^";]+)/i.exec(type)?.[1] ?? 'utf-8'
+  try {
+    return new TextDecoder(charset).decode(bytes)
+  } catch {
+    return new TextDecoder().decode(bytes)
+  }
+}
+
+// The email's HTML body, its plain-text body and its attachment names
+export function readParts(payload?: Part) {
+  const out = { html: '', text: '', attachments: [] as string[] }
+  const walk = (part?: Part) => {
+    if (!part) return
+    if (part.filename) out.attachments.push(part.filename)
+    else if (part.mimeType === 'text/html' && !out.html) out.html = decodePart(part)
+    else if (part.mimeType === 'text/plain' && !out.text) out.text = decodePart(part)
+    part.parts?.forEach(walk)
+  }
+  walk(payload)
+  return out
+}
+
+const seconds = (message: GmailMessage) => Math.floor(Number(message.internalDate ?? 0) / 1000)
+
+export const google: Provider = {
+  label: 'Gmail',
+  clearBatchSize: 50,
+  configured: () => Boolean(settings.GOOGLE_CLIENT_ID && settings.GOOGLE_CLIENT_SECRET),
+
+  authUrl: (state, redirect) =>
+    `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({
+      client_id: settings.GOOGLE_CLIENT_ID ?? '',
+      response_type: 'code',
+      redirect_uri: redirect,
+      scope: SCOPE,
+      state,
+      // a long-lived login; `consent` makes Google hand it back every time
+      access_type: 'offline',
+      prompt: 'consent select_account',
+    })}`,
+
+  exchange: (code, redirect) => token({ grant_type: 'authorization_code', code, redirect_uri: redirect }),
+  refresh: (refreshToken) => token({ grant_type: 'refresh_token', refresh_token: refreshToken }),
+
+  async revoke(refreshToken) {
+    await fetch('https://oauth2.googleapis.com/revoke', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ token: refreshToken }),
+    })
+  },
+
+  async profile(accessToken) {
+    const profile = await gmail<{ emailAddress?: string }>(accessToken, '/profile')
+    return { email: (profile.emailAddress ?? '').toLowerCase(), name: '' }
+  },
+
+  // Gmail leaves Trash and Spam out of this list by default
+  async list(accessToken, _mailboxId, { q, before, size }) {
+    let query = q || '-in:draft -in:chats'
+    if (!q && before) query += ` before:${before}`
+    const page = await gmail<{ messages?: { id: string }[]; nextPageToken?: string }>(
+      accessToken,
+      `/messages?${new URLSearchParams({ maxResults: String(size), q: query })}`,
+    )
+    const ids = (page.messages ?? []).map((m) => m.id)
+    if (ids.length === 0) return { rows: [], full: false }
+    const answers = await batch<GmailMessage>(
+      accessToken,
+      ids.map((id) => ({ method: 'GET', path: `/gmail/v1/users/me/messages/${id}?format=metadata&metadataHeaders=Subject&metadataHeaders=From` })),
+    )
+    return {
+      full: Boolean(page.nextPageToken),
+      rows: answers.flatMap(({ status, body: m }) => {
+        if (status !== 200 || !m) return []
+        const labels = m.labelIds ?? []
+        return [
+          {
+            id: m.id,
+            subject: header(m, 'subject') || '(no subject)',
+            from: parseFrom(header(m, 'from')),
+            date: seconds(m),
+            snippet: m.snippet ?? '',
+            unread: labels.includes('UNREAD'),
+            folder: folderOf(labels),
+          },
+        ]
+      }),
+    }
+  },
+
+  async get(accessToken, id) {
+    const m = await gmail<GmailMessage>(accessToken, `/messages/${encodeURIComponent(id)}?format=full`)
+    const parts = readParts(m.payload)
+    return {
+      subject: header(m, 'subject') || '(no subject)',
+      from: header(m, 'from'),
+      to: header(m, 'to'),
+      cc: header(m, 'cc'),
+      date: seconds(m),
+      html: parts.html || null,
+      text: parts.html ? null : parts.text,
+      attachments: parts.attachments,
+    }
+  },
+
+  // Gmail keeps Trash for 30 days
+  async trash(accessToken, id) {
+    await gmail(accessToken, `/messages/${encodeURIComponent(id)}/trash`, { method: 'POST' })
+  },
+
+  async clearBatch(accessToken, size) {
+    const page = await gmail<{ messages?: { id: string }[] }>(accessToken, `/messages?${new URLSearchParams({ maxResults: String(size), labelIds: 'INBOX' })}`)
+    const ids = (page.messages ?? []).map((m) => m.id)
+    if (ids.length === 0) return { found: 0, moved: 0, error: '' }
+    const answers = await batch<GmailMessage>(
+      accessToken,
+      ids.map((id) => ({ method: 'POST', path: `/gmail/v1/users/me/messages/${id}/trash` })),
+    )
+    let moved = 0
+    let error = ''
+    for (const answer of answers) {
+      if (answer.status === 200) moved++
+      else error = answer.body?.error?.message ?? `Gmail error ${answer.status || 'no answer'}`
+    }
+    return { found: ids.length, moved, error }
+  },
+}

@@ -1,5 +1,6 @@
 import { httpServerHandler } from 'cloudflare:node'
 import { app } from './app'
+import { refreshMailboxLogins } from './emails/mailboxes'
 import { runNightly } from './executor/nightly'
 import { PROFILE_CRONS, startProfileJob } from './executor/profiles'
 
@@ -17,6 +18,11 @@ export default {
   // each cron in wrangler.template.jsonc runs its own job
   async scheduled(controller: ScheduledController, _env: unknown, ctx: ExecutionContext) {
     const job = PROFILE_CRONS[controller.cron]
-    ctx.waitUntil(job ? startProfileJob(job, new Date(controller.scheduledTime)).then(() => undefined) : runNightly())
+    // the nightly run also keeps the Emails page's mailbox logins alive
+    ctx.waitUntil(
+      job
+        ? startProfileJob(job, new Date(controller.scheduledTime)).then(() => undefined)
+        : Promise.allSettled([runNightly(), refreshMailboxLogins()]).then(() => undefined),
+    )
   },
 } satisfies ExportedHandler
