@@ -58,21 +58,21 @@ const TONES = {
   slate: { card: 'border-slate-200 bg-slate-50', icon: 'bg-slate-200 text-slate-700' },
 }
 
-// Any value on the page copies with a click; nothing is masked
-function CopyValue({ value, display, mono, muted, className = '' }: { value: string; display?: string; mono?: boolean; muted?: boolean; className?: string }) {
+// A value as plain text. It copies with a click; nothing is masked. Nothing set shows as nothing.
+function CopyValue({ value, display, mono, className = '' }: { value: string; display?: string; mono?: boolean; className?: string }) {
   const [copied, setCopied] = useState(false)
   useEffect(() => {
     if (!copied) return
     const timer = setTimeout(() => setCopied(false), 1200)
     return () => clearTimeout(timer)
   }, [copied])
-  if (!value) return <span className={`flex min-h-9 flex-1 items-center rounded-md border px-2.5 text-sm text-neutral-400 italic ${className}`}>{muted ? 'Not supplied' : 'Not set'}</span>
+  if (!value) return <span className="min-h-9 flex-1" />
   return (
     <Tip label={copied ? 'Copied' : 'Click to copy'}>
       <button
         type="button"
         onClick={() => navigator.clipboard.writeText(value).then(() => setCopied(true))}
-        className={`group relative flex min-h-9 min-w-0 flex-1 items-center rounded-md border py-1.5 pr-8 pl-2.5 text-left text-sm break-all hover:border-blue-700 hover:bg-white focus-visible:outline-2 focus-visible:outline-blue-700 ${mono ? 'font-mono text-[13px]' : ''} ${className}`}
+        className={`group relative flex min-h-9 min-w-0 flex-1 items-center rounded-md py-1.5 pr-8 pl-2.5 text-left text-sm break-all hover:bg-white hover:ring-1 hover:ring-neutral-300 focus-visible:outline-2 focus-visible:outline-blue-700 ${mono ? 'font-mono text-[13px]' : ''} ${className}`}
       >
         <span className="line-clamp-2">{display ?? value}</span>
         <span className="absolute top-1/2 right-2 flex size-5 -translate-y-1/2 items-center justify-center rounded text-neutral-500 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
@@ -171,7 +171,8 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
     const sent = { ...draft }
     if (await patch(fields)) {
       onDraft((draft) => Object.fromEntries(Object.entries(draft).filter(([key, value]) => !(key in sent && sent[key] === value))))
-      setEditing(false)
+      // Received values typed in but not saved yet keep the page open
+      if (!receivedDirty) setEditing(false)
     }
   }
 
@@ -179,7 +180,10 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
   async function saveReceived() {
     const added = Object.fromEntries(Object.entries(receivedDraft).filter(([key, v]) => v && v.trim() && !received[key as ReceivedKey]).map(([key, v]) => [key, v!.trim()]))
     if (Object.keys(added).length === 0) return
-    if (await patch({ [F.original]: JSON.stringify({ ...received, ...added }, null, 2) })) setReceivedDraft({})
+    if (await patch({ [F.original]: JSON.stringify({ ...received, ...added }, null, 2) })) {
+      setReceivedDraft({})
+      if (!dirty) setEditing(false)
+    }
   }
   const receivedDirty = Object.entries(receivedDraft).some(([key, v]) => v?.trim() && !received[key as ReceivedKey])
 
@@ -211,17 +215,20 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
   // ---- the Received | Current table ----
   const receivedCell = (key: ReceivedKey, mono = false, multiline = false) =>
     received[key] ? (
-      <CopyValue value={received[key] ?? ''} display={key === 'cookies' ? cookieSummary(received.cookies ?? '') : undefined} mono={mono} muted className="border-transparent bg-slate-900/[0.06] hover:border-blue-700" />
+      <CopyValue value={received[key] ?? ''} display={key === 'cookies' ? cookieSummary(received.cookies ?? '') : undefined} mono={mono} className="text-neutral-600" />
+    ) : !editing ? (
+      // nothing was delivered: blank until Edit is pressed
+      <span className="min-h-9 flex-1" />
     ) : multiline ? (
-      <textarea rows={2} value={receivedDraft[key] ?? ''} placeholder="Not supplied" onChange={(e) => setReceivedDraft({ ...receivedDraft, [key]: e.target.value })} className={`${inputClass} font-mono text-[13px]`} />
+      <textarea rows={2} value={receivedDraft[key] ?? ''} placeholder="Not supplied · locks once saved" onChange={(e) => setReceivedDraft({ ...receivedDraft, [key]: e.target.value })} className={`${inputClass} font-mono text-[13px]`} />
     ) : (
-      <input value={receivedDraft[key] ?? ''} autoComplete="off" placeholder="Not supplied" onChange={(e) => setReceivedDraft({ ...receivedDraft, [key]: e.target.value })} className={`${inputClass} ${mono ? 'font-mono text-[13px]' : ''}`} />
+      <input value={receivedDraft[key] ?? ''} autoComplete="off" placeholder="Not supplied · locks once saved" onChange={(e) => setReceivedDraft({ ...receivedDraft, [key]: e.target.value })} className={`${inputClass} ${mono ? 'font-mono text-[13px]' : ''}`} />
     )
 
   const currentCell = (field: string, receivedKey: ReceivedKey | undefined, mono = false, multiline = false) => (
     <div className="flex min-w-0 flex-1 items-center gap-2">
       {!editing ? (
-        <CopyValue value={current(field)} mono={mono} className="border-neutral-200 bg-white" />
+        <CopyValue value={current(field)} mono={mono} className="font-medium" />
       ) : multiline ? (
         <textarea
           rows={2}
@@ -266,7 +273,7 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
     </div>
   )
   // a row the supplier never delivers anything for
-  const ours = <span className="flex min-h-9 flex-1 items-center px-2.5 text-sm text-neutral-400 italic">Added by us</span>
+  const ours = <span className="min-h-9 flex-1" />
 
   // who the profile came from: picked from the names in use, or typed in
   const supplier = stored(F.supplier)
@@ -515,14 +522,14 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
             <p className="flex items-center gap-1.5 text-sm font-semibold">
               <Lock className="size-3.5 text-neutral-500" /> Received
             </p>
-            <p className="text-xs text-neutral-500">{locked ? `Locked ${formatDate(stored(F.lockedAt))} · delivered values are read only, blank ones can still be filled in once` : 'Not recorded yet. Fill in and save; each value locks once saved.'}</p>
+            <p className="text-xs text-neutral-500">{locked ? `Locked ${formatDate(stored(F.lockedAt))} · delivered values can never be changed. A blank one can be filled in once, with Edit.` : 'Not recorded yet. Press Edit to fill it in; each value locks once saved.'}</p>
           </div>
           <div className="flex items-start justify-between gap-3 pt-2">
             <div>
               <p className="flex items-center gap-1.5 text-sm font-semibold">
                 <Pencil className="size-3.5 text-neutral-500" /> Current
               </p>
-              <p className="text-xs text-neutral-500">{editing ? 'Editing. Save or discard when done.' : 'What the profile uses today · hover a value to copy it'}</p>
+              <p className="text-xs text-neutral-500">{editing ? 'Editing. Save or discard when done.' : 'What the profile uses today · click a value to copy it'}</p>
             </div>
             {!editing && (
               <button type="button" onClick={() => setEditing(true)} className={`${button.secondary} h-8 px-2.5 text-xs`}>
@@ -544,7 +551,7 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
               receivedCell('email'),
               <div className="flex min-w-0 flex-1 items-center gap-2">
                 {!editing ? (
-                  <CopyValue value={fbEmailNow} display={`${FB_EMAIL_SOURCES.find((o) => o.value === source)?.label ?? 'Received'} · ${fbEmailNow || 'not set'}`} className="border-neutral-200 bg-white" />
+                  <CopyValue value={fbEmailNow} display={`${FB_EMAIL_SOURCES.find((o) => o.value === source)?.label ?? 'Received'} · ${fbEmailNow || 'not set'}`} className="font-medium" />
                 ) : (
                 <Select
                   label="Facebook email source"
@@ -604,16 +611,16 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
             {row(
               'Cookies',
               receivedCell('cookies', true, true),
-              <span className="flex min-h-9 flex-1 items-center px-2.5 text-sm text-neutral-400 italic">Superseded once the password changes.</span>,
+              ours,
             )}
-            {row('Notes', <span className="flex min-h-9 flex-1 items-center px-2.5 text-sm text-neutral-400 italic">—</span>, currentCell(F.notes, undefined, false, true))}
+            {row('Notes', ours, currentCell(F.notes, undefined, false, true))}
             </>,
           )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 border-t border-neutral-200 px-4 py-3">
           <span className="mr-auto text-xs text-neutral-500">
-            Hover a value to copy it · last change {formatDate(record.updatedTime, true)}
+            Click a value to copy it · last change {formatDate(record.updatedTime, true)}
           </span>
           {error && (
             <p role="alert" className="w-full text-sm text-red-700">
@@ -632,11 +639,12 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
                 disabled={busy}
                 onClick={() => {
                   onDraft(() => ({}))
+                  setReceivedDraft({})
                   setEditing(false)
                 }}
                 className={button.secondary}
               >
-                {dirty ? 'Discard' : 'Done'}
+                {dirty || receivedDirty ? 'Discard' : 'Done'}
               </button>
               <button type="button" disabled={!dirty || busy} onClick={() => void saveCurrent()} className={button.primary}>
                 {busy ? 'Saving…' : 'Save Current'}
