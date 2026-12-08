@@ -99,6 +99,7 @@ export function MailboxList({ mailboxes, providers, value, onValueChange, onAdd,
                   {owners.length ? owners.map((owner) => owner.name).join(', ') : 'No profile'}
                 </span>
               )}
+              {mailbox.addedBy && <span className="block truncate text-[11px] font-normal text-violet-700">Added by {mailbox.addedBy}</span>}
             </span>
             {!mailbox.ok && (
               <span className="inline-flex shrink-0 rounded-md bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap text-amber-800 ring-1 ring-amber-600/20 ring-inset">

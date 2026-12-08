@@ -132,6 +132,8 @@ export const TABLES: TableMapping[] = [
       'Received Locked At': text('received_locked_at'),
       'FB Email Source': text('fb_email_source'),
       'Mailbox Email': text('mailbox_email'),
+      'Phone Number': text('phone_number'),
+      Supplier: text('supplier'),
       'SOP 7 Screenshot': attachment('sop_7_screenshot'),
       'SOP 8 Screenshot': attachment('sop_8_screenshot'),
       'SOP 9 Screenshot': attachment('sop_9_screenshot'),

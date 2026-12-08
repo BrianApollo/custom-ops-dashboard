@@ -24,11 +24,14 @@ export interface Mailbox {
   last_error: string | null
   // 1 when the sign-in also allowed setting inbox rules
   can_rules: number
+  // the supplier whose link added it, and their name (joined in by allMailboxes)
+  supplier_id: string | null
+  supplier_name?: string | null
 }
 
 const now = () => Math.floor(Date.now() / 1000)
 
-export const allMailboxes = async () => (await rows(sql('SELECT * FROM mailboxes ORDER BY email'))) as unknown as Mailbox[]
+export const allMailboxes = async () => (await rows(sql('SELECT m.*, s.name AS supplier_name FROM mailboxes m LEFT JOIN email_suppliers s ON s.id = m.supplier_id ORDER BY m.email'))) as unknown as Mailbox[]
 
 export async function oneMailbox(id: string) {
   const [mailbox] = (await rows(sql('SELECT * FROM mailboxes WHERE id = ?', id))) as unknown as Mailbox[]
@@ -45,6 +48,8 @@ export const publicMailbox = (mailbox: Mailbox | Row) => ({
   error: mailbox.status === 'ok' ? '' : ((mailbox.last_error as string | null) ?? ''),
   // false until the mailbox is signed in again with the inbox-rules permission
   rules: Boolean(mailbox.can_rules),
+  // the supplier who connected it through their link, '' when the team did
+  addedBy: (mailbox.supplier_name as string | null | undefined) ?? '',
 })
 
 // mailbox id -> a token that still works, so most requests skip the database write

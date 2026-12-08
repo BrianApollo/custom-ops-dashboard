@@ -1,4 +1,4 @@
-import { Check, ChevronDown, CircleAlert, Clock, Copy, Lock, Pencil, Trash2 } from 'lucide-react'
+import { Check, ChevronDown, CircleAlert, Clock, Copy, Globe, KeyRound, LifeBuoy, Lock, Mail, Pencil, Tag, Trash2, type LucideIcon } from 'lucide-react'
 import { Popover } from 'radix-ui'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useAuth } from '../../auth'
@@ -46,6 +46,16 @@ interface Props {
   providers: ProviderInfo[]
   onConnect: (address: string, provider: ProviderId) => void
   connecting: boolean
+  // supplier names already in use, offered when tagging a profile
+  suppliers: string[]
+}
+
+// One colour per group of credentials, so the page reads as four blocks
+const TONES = {
+  blue: { card: 'border-blue-200 bg-blue-50/50', icon: 'bg-blue-100 text-blue-800' },
+  amber: { card: 'border-amber-200 bg-amber-50/50', icon: 'bg-amber-100 text-amber-800' },
+  violet: { card: 'border-violet-200 bg-violet-50/50', icon: 'bg-violet-100 text-violet-800' },
+  slate: { card: 'border-slate-200 bg-slate-50', icon: 'bg-slate-200 text-slate-700' },
 }
 
 // Any value on the page copies with a click; nothing is masked
@@ -104,7 +114,7 @@ const cookieSummary = (cookies: string) => {
 const inputClass =
   'block min-h-9 w-full rounded-md border border-neutral-300 bg-white px-2.5 py-1.5 text-sm outline-none placeholder:text-neutral-400 focus:border-blue-700 focus:ring-1 focus:ring-blue-700'
 
-export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNames, mailboxes, providers, onConnect, connecting }: Props) {
+export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNames, mailboxes, providers, onConnect, connecting, suppliers }: Props) {
   const { expire } = useAuth()
   const [busy, setBusy] = useState(false)
   // the Current column is read-only until Edit is pressed, so nothing is changed by accident
@@ -116,6 +126,8 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
   // blank Received values, typed in once; a value that was delivered never changes
   const [receivedDraft, setReceivedDraft] = useState<Received>({})
   const [confirmingDelete, setConfirmingDelete] = useState(false)
+  // a supplier name being typed in the tag's menu
+  const [newSupplier, setNewSupplier] = useState('')
 
   const received = parseOriginal(record.fields[F.original])
   const locked = isLocked(record)
@@ -199,7 +211,7 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
   // ---- the Received | Current table ----
   const receivedCell = (key: ReceivedKey, mono = false, multiline = false) =>
     received[key] ? (
-      <CopyValue value={received[key] ?? ''} display={key === 'cookies' ? cookieSummary(received.cookies ?? '') : undefined} mono={mono} muted className="border-transparent bg-[#f3f6fa] hover:border-blue-700" />
+      <CopyValue value={received[key] ?? ''} display={key === 'cookies' ? cookieSummary(received.cookies ?? '') : undefined} mono={mono} muted className="border-transparent bg-slate-900/[0.06] hover:border-blue-700" />
     ) : multiline ? (
       <textarea rows={2} value={receivedDraft[key] ?? ''} placeholder="Not supplied" onChange={(e) => setReceivedDraft({ ...receivedDraft, [key]: e.target.value })} className={`${inputClass} font-mono text-[13px]`} />
     ) : (
@@ -240,11 +252,72 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
       <div className="flex min-w-0 items-center">{currentNode}</div>
     </div>
   )
-  // each credential group is its own boxed card, as on the mockup
-  const group = (caption: string, rows: ReactNode) => (
-    <div className="mx-4 my-3 rounded-lg border border-neutral-200 py-1.5" aria-label={caption}>
+  // each credential group is its own tinted card with a title, so the page reads as four blocks
+  const group = (caption: string, hint: string, tone: keyof typeof TONES, Icon: LucideIcon, rows: ReactNode) => (
+    <div className={`mx-4 my-3 rounded-lg border pb-2 ${TONES[tone].card}`} role="group" aria-label={caption}>
+      <p className="flex items-center gap-2 px-4 pt-3 pb-1.5">
+        <span className={`flex size-6 shrink-0 items-center justify-center rounded-md ${TONES[tone].icon}`}>
+          <Icon className="size-3.5" />
+        </span>
+        <span className="text-sm font-semibold">{caption}</span>
+        <span className="text-xs text-neutral-500">{hint}</span>
+      </p>
       {rows}
     </div>
+  )
+  // a row the supplier never delivers anything for
+  const ours = <span className="flex min-h-9 flex-1 items-center px-2.5 text-sm text-neutral-400 italic">Added by us</span>
+
+  // who the profile came from: picked from the names in use, or typed in
+  const supplier = stored(F.supplier)
+  const supplierTag = (
+    <Popover.Root onOpenChange={() => setNewSupplier('')}>
+      <Popover.Trigger asChild>
+        <button
+          type="button"
+          aria-label="Supplier"
+          className={`inline-flex max-w-full items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
+            supplier ? 'bg-violet-50 text-violet-800 ring-1 ring-violet-600/20 ring-inset hover:bg-violet-100' : 'border border-dashed border-neutral-300 text-neutral-500 hover:border-neutral-400 hover:text-neutral-700'
+          }`}
+        >
+          <Tag className="size-3.5 shrink-0" />
+          <span className="truncate">{supplier || 'Add supplier'}</span>
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content align="start" sideOffset={6} className="z-50 w-60 rounded-md border border-neutral-200 bg-white p-1 text-sm shadow-lg">
+          <p className="px-2 pt-1 pb-1.5 text-xs text-neutral-500">Who this profile came from</p>
+          {suppliers.map((name) => (
+            <Popover.Close key={name} asChild>
+              <button type="button" disabled={busy} onClick={() => void patch({ [F.supplier]: name })} className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left hover:bg-neutral-100">
+                <span className="truncate">{name}</span>
+                {supplier === name && <Check className="size-4 shrink-0 text-blue-700" />}
+              </button>
+            </Popover.Close>
+          ))}
+          <form
+            className="mt-1 flex gap-1 border-t border-neutral-200 p-1 pt-2"
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (newSupplier.trim()) void patch({ [F.supplier]: newSupplier.trim() })
+              setNewSupplier('')
+            }}
+          >
+            <input value={newSupplier} maxLength={60} placeholder="New supplier name" aria-label="New supplier name" onChange={(e) => setNewSupplier(e.target.value)} className={`${inputClass} min-h-8 py-1`} />
+            <button type="submit" disabled={!newSupplier.trim() || busy} className={`${button.secondary} h-8 px-2 text-xs`}>
+              Set
+            </button>
+          </form>
+          {supplier && (
+            <Popover.Close asChild>
+              <button type="button" disabled={busy} onClick={() => void patch({ [F.supplier]: '' })} className="w-full rounded px-2 py-1.5 text-left text-neutral-600 hover:bg-neutral-100">
+                Clear supplier
+              </button>
+            </Popover.Close>
+          )}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   )
 
   const source = (current(F.fbEmailSource) || 'received') as FbEmailSource
@@ -434,7 +507,10 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
       {/* credentials */}
       <section className="rounded-lg border border-neutral-200 bg-white">
         <div className="grid grid-cols-[170px_minmax(0,1fr)_minmax(0,1fr)] gap-x-5 border-b border-neutral-200 px-8 py-3">
-          <span />
+          <div className="min-w-0 pt-2">
+            <p className="mb-1 text-xs text-neutral-500">Supplier</p>
+            {supplierTag}
+          </div>
           <div className="border-t-2 border-blue-700 pt-2">
             <p className="flex items-center gap-1.5 text-sm font-semibold">
               <Lock className="size-3.5 text-neutral-500" /> Received
@@ -458,7 +534,10 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
 
         <div className="py-1">
           {group(
-            'Facebook',
+            'Facebook login',
+            'what signs in to Facebook',
+            'blue',
+            KeyRound,
             <>
             {row(
               'Facebook Email',
@@ -484,11 +563,15 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
             )}
             {row('Facebook Password', receivedCell('password', true), currentCell(F.fbPassword, 'password', true))}
             {row('2FA Key', receivedCell('twoFaKey', true), currentCell(F.twoFa, 'twoFaKey', true))}
-            {row('Recovery Codes', <CopyValue value="" muted className="border border-dashed border-neutral-200" />, currentCell(F.recoveryCodes, undefined, true, true))}
+            {row('Recovery Codes', ours, currentCell(F.recoveryCodes, undefined, true, true))}
+            {row('Phone Number', ours, currentCell(F.phone, undefined, true))}
             </>,
           )}
           {group(
             'Mailbox',
+            "the profile's own email",
+            'amber',
+            Mail,
             <>
             {row(
               'Email',
@@ -503,13 +586,19 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
           )}
           {group(
             'Recovery mailbox',
+            'the backup email',
+            'violet',
+            LifeBuoy,
             <>
             {row('Recovery Email', receivedCell('recoveryEmail'), currentCell(F.recoveryEmail, 'recoveryEmail'))}
             {row('Recovery Email Password', receivedCell('recoveryEmailPassword', true), currentCell(F.recoveryPassword, 'recoveryEmailPassword', true))}
             </>,
           )}
           {group(
-            'Other',
+            'Proxy, cookies and notes',
+            '',
+            'slate',
+            Globe,
             <>
             {row('Proxy', receivedCell('proxy', true), currentCell(F.proxy, 'proxy', true))}
             {row(

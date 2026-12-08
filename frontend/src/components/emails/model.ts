@@ -11,6 +11,8 @@ export interface Mailbox {
   error: string
   // false until it is signed in again with the inbox-rules permission
   rules: boolean
+  // the supplier who connected it through their private link, '' when the team did
+  addedBy: string
 }
 
 export interface ProviderInfo {
