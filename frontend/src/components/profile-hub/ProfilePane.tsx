@@ -54,7 +54,7 @@ interface Props {
 const TONES = {
   blue: { card: 'border-blue-200 bg-blue-50/50', icon: 'bg-blue-100 text-blue-800' },
   amber: { card: 'border-amber-200 bg-amber-50/50', icon: 'bg-amber-100 text-amber-800' },
-  violet: { card: 'border-violet-200 bg-violet-50/50', icon: 'bg-violet-100 text-violet-800' },
+  green: { card: 'border-emerald-200 bg-emerald-50/70', icon: 'bg-emerald-100 text-emerald-800' },
   slate: { card: 'border-slate-200 bg-slate-50', icon: 'bg-slate-200 text-slate-700' },
 }
 
@@ -587,7 +587,7 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
           {group(
             'Recovery mailbox',
             'the backup email',
-            'violet',
+            'green',
             LifeBuoy,
             <>
             {row('Recovery Email', receivedCell('recoveryEmail'), currentCell(F.recoveryEmail, 'recoveryEmail'))}
