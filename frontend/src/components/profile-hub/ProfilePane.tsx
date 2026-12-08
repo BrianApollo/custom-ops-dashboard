@@ -58,24 +58,31 @@ const TONES = {
   slate: { card: 'border-slate-200 bg-slate-50', icon: 'bg-slate-200 text-slate-700' },
 }
 
+// passwords, keys and proxies: the code font, at the size of the text around them
+const MONO = 'font-mono text-sm tracking-tight'
+
+// label | Received | Current | tick or clock | Connect. One template for the heading and every row, so they line up.
+const COLUMNS = 'grid grid-cols-[150px_minmax(0,1fr)_minmax(0,1fr)_16px_88px] items-center gap-x-3'
+
 // A value as plain text. It copies with a click; nothing is masked. Nothing set shows as nothing.
-function CopyValue({ value, display, mono, className = '' }: { value: string; display?: string; mono?: boolean; className?: string }) {
+function CopyValue({ value, display, mono, tag, className = '' }: { value: string; display?: string; mono?: boolean; tag?: string; className?: string }) {
   const [copied, setCopied] = useState(false)
   useEffect(() => {
     if (!copied) return
     const timer = setTimeout(() => setCopied(false), 1200)
     return () => clearTimeout(timer)
   }, [copied])
-  if (!value) return <span className="min-h-9 flex-1" />
+  if (!value) return <span className="min-h-7 flex-1" />
   return (
     <Tip label={copied ? 'Copied' : 'Click to copy'}>
       <button
         type="button"
         onClick={() => navigator.clipboard.writeText(value).then(() => setCopied(true))}
-        className={`group relative flex min-h-9 min-w-0 flex-1 items-center rounded-md py-1.5 pr-8 pl-2.5 text-left text-sm break-all hover:bg-white hover:ring-1 hover:ring-neutral-300 focus-visible:outline-2 focus-visible:outline-blue-700 ${mono ? 'font-mono text-[13px]' : ''} ${className}`}
+        className={`group relative flex min-h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 py-1 text-left text-sm [overflow-wrap:anywhere] hover:bg-white hover:ring-1 hover:ring-neutral-300 focus-visible:outline-2 focus-visible:outline-blue-700 ${mono ? MONO : ''} ${className}`}
       >
         <span className="line-clamp-2">{display ?? value}</span>
-        <span className="absolute top-1/2 right-2 flex size-5 -translate-y-1/2 items-center justify-center rounded text-neutral-500 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+        {tag && <span className="shrink-0 rounded bg-neutral-900/[0.06] px-1.5 py-0.5 font-sans text-[11px] font-normal break-normal text-neutral-600">{tag}</span>}
+        <span className="absolute top-1/2 right-1 flex size-5 -translate-y-1/2 items-center justify-center rounded bg-white text-neutral-500 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
           {copied ? <Check className="size-3.5 text-emerald-700" /> : <Copy className="size-3.5" />}
         </span>
       </button>
@@ -218,16 +225,15 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
       <CopyValue value={received[key] ?? ''} display={key === 'cookies' ? cookieSummary(received.cookies ?? '') : undefined} mono={mono} className="text-neutral-600" />
     ) : !editing ? (
       // nothing was delivered: blank until Edit is pressed
-      <span className="min-h-9 flex-1" />
+      <span className="min-h-7 flex-1" />
     ) : multiline ? (
-      <textarea rows={2} value={receivedDraft[key] ?? ''} placeholder="Not supplied · locks once saved" onChange={(e) => setReceivedDraft({ ...receivedDraft, [key]: e.target.value })} className={`${inputClass} font-mono text-[13px]`} />
+      <textarea rows={2} value={receivedDraft[key] ?? ''} placeholder="Not supplied · locks once saved" onChange={(e) => setReceivedDraft({ ...receivedDraft, [key]: e.target.value })} className={`${inputClass} ${MONO}`} />
     ) : (
-      <input value={receivedDraft[key] ?? ''} autoComplete="off" placeholder="Not supplied · locks once saved" onChange={(e) => setReceivedDraft({ ...receivedDraft, [key]: e.target.value })} className={`${inputClass} ${mono ? 'font-mono text-[13px]' : ''}`} />
+      <input value={receivedDraft[key] ?? ''} autoComplete="off" placeholder="Not supplied · locks once saved" onChange={(e) => setReceivedDraft({ ...receivedDraft, [key]: e.target.value })} className={`${inputClass} ${mono ? MONO : ''}`} />
     )
 
-  const currentCell = (field: string, receivedKey: ReceivedKey | undefined, mono = false, multiline = false) => (
-    <div className="flex min-w-0 flex-1 items-center gap-2">
-      {!editing ? (
+  const currentCell = (field: string, mono = false, multiline = false) =>
+      !editing ? (
         <CopyValue value={current(field)} mono={mono} className="font-medium" />
       ) : multiline ? (
         <textarea
@@ -235,7 +241,7 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
           value={current(field)}
           spellCheck={false}
           onChange={(e) => set(field, e.target.value)}
-          className={`${inputClass} ${mono ? 'font-mono text-[13px]' : ''} ${field in draft ? 'border-amber-500 ring-1 ring-amber-500' : ''}`}
+          className={`${inputClass} ${mono ? MONO : ''} ${field in draft ? 'border-amber-500 ring-1 ring-amber-500' : ''}`}
         />
       ) : (
         <input
@@ -245,35 +251,36 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
           data-1p-ignore
           data-lpignore="true"
           onChange={(e) => set(field, e.target.value)}
-          className={`${inputClass} ${mono ? 'font-mono text-[13px]' : ''} ${field in draft ? 'border-amber-500 ring-1 ring-amber-500' : ''}`}
+          className={`${inputClass} ${mono ? MONO : ''} ${field in draft ? 'border-amber-500 ring-1 ring-amber-500' : ''}`}
         />
-      )}
-      {receivedKey && <Marker current={current(field)} received={received[receivedKey]} />}
-    </div>
-  )
+      )
+  // the tick or clock for a Current value that has a delivered one to compare with
+  const marker = (field: string, receivedKey: ReceivedKey) => <Marker current={current(field)} received={received[receivedKey]} />
 
-  const row = (label: string, receivedNode: ReactNode, currentNode: ReactNode) => (
-    <div className="grid grid-cols-[170px_minmax(0,1fr)_minmax(0,1fr)] items-center gap-x-5 px-4 py-1.5">
-      <span className="text-sm text-neutral-700">{label}</span>
+  // `mark` and `action` sit in their own narrow columns, so they line up down the page
+  const row = (label: string, receivedNode: ReactNode, currentNode: ReactNode, mark: ReactNode = null, action: ReactNode = null) => (
+    <div className={`${COLUMNS} px-4 ${editing ? 'py-1' : 'py-0.5'}`}>
+      <span className="text-sm text-neutral-600">{label}</span>
       <div className="flex min-w-0 items-center">{receivedNode}</div>
       <div className="flex min-w-0 items-center">{currentNode}</div>
+      <div className="flex items-center justify-center">{mark}</div>
+      <div className="flex items-center">{action}</div>
     </div>
   )
   // each credential group is its own tinted card with a title, so the page reads as four blocks
-  const group = (caption: string, hint: string, tone: keyof typeof TONES, Icon: LucideIcon, rows: ReactNode) => (
-    <div className={`mx-4 my-3 rounded-lg border pb-2 ${TONES[tone].card}`} role="group" aria-label={caption}>
-      <p className="flex items-center gap-2 px-4 pt-3 pb-1.5">
+  const group = (caption: string, tone: keyof typeof TONES, Icon: LucideIcon, rows: ReactNode) => (
+    <div className={`mx-4 my-2.5 rounded-lg border pb-1.5 ${TONES[tone].card}`} role="group" aria-label={caption}>
+      <p className="flex items-center gap-2 px-4 pt-2.5 pb-1">
         <span className={`flex size-6 shrink-0 items-center justify-center rounded-md ${TONES[tone].icon}`}>
           <Icon className="size-3.5" />
         </span>
         <span className="text-sm font-semibold">{caption}</span>
-        <span className="text-xs text-neutral-500">{hint}</span>
       </p>
       {rows}
     </div>
   )
   // a row the supplier never delivers anything for
-  const ours = <span className="min-h-9 flex-1" />
+  const ours = <span className="min-h-7 flex-1" />
 
   // who the profile came from: picked from the names in use, or typed in
   const supplier = stored(F.supplier)
@@ -336,10 +343,10 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
 
   const stepper = (() => {
     const steps = [
-      { key: 'received', label: 'Received', sub: locked ? `Locked ${formatDate(stored(F.lockedAt))}` : 'not recorded yet' },
-      { key: 'rotating', label: state === 'rotating' || state === 'received' ? `Rotating ${done}/${total}` : 'Rotating', sub: total ? `${total - done} still as delivered` : 'credentials vs delivered' },
-      { key: 'rotated', label: 'Fully rotated', sub: 'all credentials changed' },
-      { key: 'live', label: 'Live', sub: isLive(record) ? `since ${formatDate(stored(F.setupCompletedOn))}` : 'verified & complete' },
+      { key: 'received', label: 'Received', sub: locked ? `Locked ${formatDate(stored(F.lockedAt))}` : '' },
+      { key: 'rotating', label: state === 'rotating' || state === 'received' ? `Rotating ${done}/${total}` : 'Rotating', sub: '' },
+      { key: 'rotated', label: 'Fully rotated', sub: '' },
+      { key: 'live', label: 'Live', sub: isLive(record) ? `since ${formatDate(stored(F.setupCompletedOn))}` : '' },
     ]
     const order = ['received', 'rotating', 'rotated', 'live']
     const at = state === 'unrecorded' ? -1 : state === 'received' ? 1 : order.indexOf(state)
@@ -357,7 +364,7 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
                 </span>
                 <span className="leading-tight">
                   <span className={`block font-medium ${complete ? 'text-neutral-900' : now ? 'text-neutral-900' : 'text-neutral-400'}`}>{step.label}</span>
-                  <span className={`block text-xs ${complete || now ? 'text-neutral-500' : 'text-neutral-400'}`}>{step.sub}</span>
+                  {step.sub && <span className={`block text-xs ${complete || now ? 'text-neutral-500' : 'text-neutral-400'}`}>{step.sub}</span>}
                 </span>
               </span>
               {i < steps.length - 1 && <span className={`h-0.5 flex-1 rounded ${complete ? 'bg-emerald-600' : 'bg-neutral-200'}`} />}
@@ -368,7 +375,7 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
           <span className={`flex size-6 items-center justify-center rounded-full text-[11px] font-semibold ${dead ? 'bg-red-600 text-white' : 'border border-neutral-300 text-neutral-400'}`}>×</span>
           <span className="leading-tight">
             <span className={`block font-medium ${dead ? 'text-red-700' : 'text-neutral-400'}`}>Dead</span>
-            <span className="block text-xs text-neutral-400">{dead ? stored(F.status) : 'Inactive / Banned'}</span>
+            {dead && <span className="block text-xs text-neutral-400">{stored(F.status)}</span>}
           </span>
         </li>
       </ol>
@@ -513,22 +520,13 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
 
       {/* credentials */}
       <section className="rounded-lg border border-neutral-200 bg-white">
-        <div className="grid grid-cols-[170px_minmax(0,1fr)_minmax(0,1fr)] gap-x-5 border-b border-neutral-200 px-8 py-3">
-          <div className="min-w-0 pt-2">
-            <p className="mb-1 text-xs text-neutral-500">Supplier</p>
-            {supplierTag}
-          </div>
-          <div className="border-t-2 border-blue-700 pt-2">
-            <p className="flex items-center gap-1.5 text-sm font-semibold">
-              <Lock className="size-3.5 text-neutral-500" /> Received
-            </p>
-          </div>
-          <div className="flex items-start justify-between gap-3 pt-2">
-            <div>
-              <p className="flex items-center gap-1.5 text-sm font-semibold">
-                <Pencil className="size-3.5 text-neutral-500" /> Current
-              </p>
-            </div>
+        <div className={`${COLUMNS} border-b border-neutral-200 px-8 py-2.5`}>
+          <div className="min-w-0">{supplierTag}</div>
+          <p className="flex items-center gap-1.5 pl-2.5 text-sm font-semibold">
+            <Lock className="size-3.5 text-neutral-500" /> Received
+          </p>
+          <p className="pl-2.5 text-sm font-semibold">Current</p>
+          <div className="col-span-2 flex justify-end">
             {!editing && (
               <button type="button" onClick={() => setEditing(true)} className={`${button.secondary} h-8 px-2.5 text-xs`}>
                 <Pencil className="size-3.5" /> Edit
@@ -537,19 +535,17 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
           </div>
         </div>
 
-        <div className="py-1">
+        <div className="py-0.5">
           {group(
             'Facebook login',
-            'what signs in to Facebook',
             'blue',
             KeyRound,
             <>
             {row(
               'Facebook Email',
               receivedCell('email'),
-              <div className="flex min-w-0 flex-1 items-center gap-2">
-                {!editing ? (
-                  <CopyValue value={fbEmailNow} display={`${FB_EMAIL_SOURCES.find((o) => o.value === source)?.label ?? 'Received'} · ${fbEmailNow || 'not set'}`} className="font-medium" />
+              !editing ? (
+                  <CopyValue value={fbEmailNow} tag={FB_EMAIL_SOURCES.find((o) => o.value === source)?.label ?? 'Received'} className="font-medium" />
                 ) : (
                 <Select
                   label="Facebook email source"
@@ -561,57 +557,52 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
                   })}
                   className={`h-9 min-w-0 flex-1 ${F.fbEmailSource in draft ? 'border-amber-500 ring-1 ring-amber-500' : ''}`}
                 />
-                )}
-                <Marker current={fbEmailNow} received={received.email} />
-                {emailStatus(fbEmailNow)}
-              </div>,
+                ),
+              <Marker current={fbEmailNow} received={received.email} />,
+              emailStatus(fbEmailNow),
             )}
-            {row('Facebook Password', receivedCell('password', true), currentCell(F.fbPassword, 'password', true))}
-            {row('2FA Key', receivedCell('twoFaKey', true), currentCell(F.twoFa, 'twoFaKey', true))}
-            {row('Recovery Codes', ours, currentCell(F.recoveryCodes, undefined, true, true))}
-            {row('Phone Number', ours, currentCell(F.phone, undefined, true))}
+            {row('Facebook Password', receivedCell('password', true), currentCell(F.fbPassword, true), marker(F.fbPassword, 'password'))}
+            {row('2FA Key', receivedCell('twoFaKey', true), currentCell(F.twoFa, true), marker(F.twoFa, 'twoFaKey'))}
+            {row('Recovery Codes', ours, currentCell(F.recoveryCodes, true, true))}
+            {row('Phone Number', ours, currentCell(F.phone, true))}
             </>,
           )}
           {group(
             'Mailbox',
-            "the profile's own email",
             'amber',
             Mail,
             <>
             {row(
               'Email',
               receivedCell('email'),
-              <>
-                {currentCell(F.mailboxEmail, 'email')}
-                {current(F.mailboxEmail) && <span className="ml-2 flex shrink-0">{emailStatus(current(F.mailboxEmail))}</span>}
-              </>,
+              currentCell(F.mailboxEmail),
+              marker(F.mailboxEmail, 'email'),
+              current(F.mailboxEmail) ? emailStatus(current(F.mailboxEmail)) : null,
             )}
-            {row('Email Password', receivedCell('emailPassword', true), currentCell(F.mailboxPassword, 'emailPassword', true))}
+            {row('Email Password', receivedCell('emailPassword', true), currentCell(F.mailboxPassword, true), marker(F.mailboxPassword, 'emailPassword'))}
             </>,
           )}
           {group(
             'Recovery mailbox',
-            'the backup email',
             'green',
             LifeBuoy,
             <>
-            {row('Recovery Email', receivedCell('recoveryEmail'), currentCell(F.recoveryEmail, 'recoveryEmail'))}
-            {row('Recovery Email Password', receivedCell('recoveryEmailPassword', true), currentCell(F.recoveryPassword, 'recoveryEmailPassword', true))}
+            {row('Recovery Email', receivedCell('recoveryEmail'), currentCell(F.recoveryEmail), marker(F.recoveryEmail, 'recoveryEmail'))}
+            {row('Recovery Email Password', receivedCell('recoveryEmailPassword', true), currentCell(F.recoveryPassword, true), marker(F.recoveryPassword, 'recoveryEmailPassword'))}
             </>,
           )}
           {group(
             'Proxy, cookies and notes',
-            '',
             'slate',
             Globe,
             <>
-            {row('Proxy', receivedCell('proxy', true), currentCell(F.proxy, 'proxy', true))}
+            {row('Proxy', receivedCell('proxy', true), currentCell(F.proxy, true), marker(F.proxy, 'proxy'))}
             {row(
               'Cookies',
               receivedCell('cookies', true, true),
               ours,
             )}
-            {row('Notes', ours, currentCell(F.notes, undefined, false, true))}
+            {row('Notes', ours, currentCell(F.notes, false, true))}
             </>,
           )}
         </div>
