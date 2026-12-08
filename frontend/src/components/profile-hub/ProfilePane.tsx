@@ -522,14 +522,12 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
             <p className="flex items-center gap-1.5 text-sm font-semibold">
               <Lock className="size-3.5 text-neutral-500" /> Received
             </p>
-            <p className="text-xs text-neutral-500">{locked ? `Locked ${formatDate(stored(F.lockedAt))} · delivered values can never be changed. A blank one can be filled in once, with Edit.` : 'Not recorded yet. Press Edit to fill it in; each value locks once saved.'}</p>
           </div>
           <div className="flex items-start justify-between gap-3 pt-2">
             <div>
               <p className="flex items-center gap-1.5 text-sm font-semibold">
                 <Pencil className="size-3.5 text-neutral-500" /> Current
               </p>
-              <p className="text-xs text-neutral-500">{editing ? 'Editing. Save or discard when done.' : 'What the profile uses today · click a value to copy it'}</p>
             </div>
             {!editing && (
               <button type="button" onClick={() => setEditing(true)} className={`${button.secondary} h-8 px-2.5 text-xs`}>
@@ -618,10 +616,9 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 border-t border-neutral-200 px-4 py-3">
-          <span className="mr-auto text-xs text-neutral-500">
-            Click a value to copy it · last change {formatDate(record.updatedTime, true)}
-          </span>
+        {/* only there while something is being edited, or to say what went wrong */}
+        {(editing || error || receivedDirty) && (
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-neutral-200 px-4 py-3">
           {error && (
             <p role="alert" className="w-full text-sm text-red-700">
               {error}
@@ -650,12 +647,9 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
                 {busy ? 'Saving…' : 'Save Current'}
               </button>
             </>
-          ) : (
-            <button type="button" onClick={() => setEditing(true)} className={button.secondary}>
-              <Pencil className="size-3.5" /> Edit Current
-            </button>
-          )}
+          ) : null}
         </div>
+        )}
       </section>
 
       {verifying && (
