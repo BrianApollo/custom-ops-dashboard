@@ -506,13 +506,13 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
           <div>
             <dt className="text-xs text-neutral-500">Business Managers</dt>
             <dd className="mt-1 flex flex-wrap gap-1">
-              {links('Linked BM').length ? links('Linked BM').map((name) => <span key={name} className="rounded bg-neutral-100 px-1.5 py-0.5 text-xs text-neutral-700">{name}</span>) : <span className="text-neutral-500">None</span>}
+              {links('Linked BM').length ? links('Linked BM').map((name) => <span key={name} className="rounded bg-blue-50 px-1.5 py-0.5 text-xs font-medium text-blue-800 ring-1 ring-inset ring-blue-600/20">{name}</span>) : <span className="text-neutral-500">None</span>}
             </dd>
           </div>
           <div>
             <dt className="text-xs text-neutral-500">Pages</dt>
             <dd className="mt-1 flex flex-wrap gap-1">
-              {links('Linked Pages').length ? links('Linked Pages').map((name) => <span key={name} className="rounded bg-neutral-100 px-1.5 py-0.5 text-xs text-neutral-700">{name}</span>) : <span className="text-neutral-500">None</span>}
+              {links('Linked Pages').length ? links('Linked Pages').map((name) => <span key={name} className="rounded bg-blue-50 px-1.5 py-0.5 text-xs font-medium text-blue-800 ring-1 ring-inset ring-blue-600/20">{name}</span>) : <span className="text-neutral-500">None</span>}
             </dd>
           </div>
         </dl>
