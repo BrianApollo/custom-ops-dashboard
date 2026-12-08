@@ -81,7 +81,7 @@ function CopyValue({ value, display, mono, tag, className = '' }: { value: strin
         className={`group relative flex min-h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 py-1 text-left text-sm [overflow-wrap:anywhere] hover:bg-white hover:ring-1 hover:ring-neutral-300 focus-visible:outline-2 focus-visible:outline-blue-700 ${mono ? MONO : ''} ${className}`}
       >
         <span className="line-clamp-2">{display ?? value}</span>
-        {tag && <span className="shrink-0 rounded bg-neutral-900/[0.06] px-1.5 py-0.5 font-sans text-[11px] font-normal break-normal text-neutral-600">{tag}</span>}
+        {tag && <span className="shrink-0 rounded bg-blue-50 px-1.5 py-0.5 font-sans text-[11px] font-medium break-normal text-blue-800 ring-1 ring-inset ring-blue-600/20">{tag}</span>}
         <span className="absolute top-1/2 right-1 flex size-5 -translate-y-1/2 items-center justify-center rounded bg-white text-neutral-500 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
           {copied ? <Check className="size-3.5 text-emerald-700" /> : <Copy className="size-3.5" />}
         </span>
