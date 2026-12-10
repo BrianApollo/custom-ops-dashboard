@@ -87,8 +87,27 @@ export const mailboxes = sqliteTable(
     refreshedAt: text('refreshed_at'),
     // 1 when the sign-in also allowed setting inbox rules (src/emails/rules.ts)
     canRules: integer('can_rules').notNull().default(0),
+    // the supplier whose private link added it, if one did (src/emails/suppliers.ts)
+    supplierId: text('supplier_id'),
   },
   (t) => [uniqueIndex('idx_mailboxes_provider_email').on(t.provider, t.email)],
+)
+
+// People outside the team who connect mailboxes through a private link. The
+// link's key is stored hashed for looking it up, and encrypted so an admin can copy the link again.
+export const emailSuppliers = sqliteTable(
+  'email_suppliers',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    keyHash: text('key_hash').notNull(),
+    keyEnc: text('key_enc').notNull(),
+    // 0 once the link is switched off
+    active: integer('active').notNull().default(1),
+    createdBy: text('created_by'),
+    createdAt: text('created_at').notNull(),
+  },
+  (t) => [uniqueIndex('idx_email_suppliers_key_hash').on(t.keyHash)],
 )
 
 // Inbox rules written once on the Emails page and set inside every connected

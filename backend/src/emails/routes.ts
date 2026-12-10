@@ -1,4 +1,4 @@
-import { Router, type Request } from 'express'
+import { Router } from 'express'
 import { currentUser } from '../auth/session'
 import { auditStatement } from '../lib/audit'
 import { batch, nowIso, sql } from '../lib/d1'
@@ -6,9 +6,11 @@ import { badRequest, forbidden } from '../lib/errors'
 import { recordId } from '../lib/ids'
 import { isAdmin } from '../permissions'
 import { decrypt, encrypt, readState, signState } from './crypto'
+import { callbackUrl, isProvider, param } from './http'
 import { allMailboxes, forgetToken, oneMailbox, PROVIDERS, publicMailbox, upstream, withToken } from './mailboxes'
-import type { ProviderId } from './provider'
 import { allLinks, allRules, forgetMailboxRules, syncMailbox } from './rules'
+import { addSupplierAdminRoutes } from './supplierRoutes'
+import { linkPath, supplierById } from './suppliers'
 
 // The Emails page: every connected Outlook and Gmail mailbox in one inbox.
 // Emails are read from Microsoft or Google at the moment they are shown and
@@ -17,32 +19,30 @@ import { allLinks, allRules, forgetMailboxRules, syncMailbox } from './rules'
 // emails fetched per mailbox per request
 const PAGE_SIZE = 30
 
-const isProvider = (value: unknown): value is ProviderId => value === 'microsoft' || value === 'google'
-const param = (req: Request, name: string) => (typeof req.query[name] === 'string' ? (req.query[name] as string) : '')
-
-// The sign-in page sends the browser back to the same address the dashboard is on
-const callbackUrl = (req: Request, provider: ProviderId) => {
-  const host = req.get('host') ?? ''
-  return `${host.startsWith('localhost') ? 'http' : 'https'}://${host}/api/v1/emails/oauth/${provider}/callback`
-}
-
 // ---------------------------------------------------------------- sign-in return
 
 // Mounted before the session check: the browser arrives here from Microsoft or
 // Google, and the session cookie (SameSite=Strict) does not travel with it. The
-// signed `state`, which only an admin can obtain, stands in for the session.
+// signed `state`, which only an admin or a supplier's own link can obtain,
+// stands in for the session.
 export const emailsOAuthRouter = Router()
 
 // GET /emails/oauth/{provider}/callback
 emailsOAuthRouter.get('/emails/oauth/:provider/callback', async (req, res) => {
   const name = req.params.provider
   const state = await readState(req.query.state)
+  // a sign-in started from a supplier's link: it has to still be switched on, and it goes back to that link's page
+  const supplier = state?.supplier ? await supplierById(state.supplier) : undefined
+  if (state?.supplier && !supplier?.active) return res.redirect('/connect/closed')
+  const supplierPage = supplier ? await linkPath(supplier) : ''
   // a sign-in started from a profile goes back to that profile
   const back = (key: string, value: string, extra: Record<string, string> = {}) =>
     res.redirect(
-      state?.profile
-        ? `/profile-hub?${new URLSearchParams({ profile: state.profile, [key]: value, ...extra })}`
-        : `/emails?${new URLSearchParams({ ...(state?.view === 'rules' ? { view: 'rules' } : {}), [key]: value })}`,
+      supplierPage
+        ? `${supplierPage}?${new URLSearchParams({ [key]: value })}`
+        : state?.profile
+          ? `/profile-hub?${new URLSearchParams({ profile: state.profile, [key]: value, ...extra })}`
+          : `/emails?${new URLSearchParams({ ...(state?.view === 'rules' ? { view: 'rules' } : {}), [key]: value })}`,
     )
   if (!isProvider(name) || !state || state.provider !== name) return back('connect_error', 'That sign-in link expired. Add the mailbox again.')
   if (param(req, 'error')) return back('connect_error', param(req, 'error_description') || param(req, 'error'))
@@ -61,11 +61,12 @@ emailsOAuthRouter.get('/emails/oauth/:provider/callback', async (req, res) => {
     // connecting a mailbox that is already here renews its login
     await batch([
       sql(
-        `INSERT INTO mailboxes (id, provider, email, name, refresh_enc, access_enc, access_expires, status, created_at, refreshed_at, can_rules)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'ok', ?, ?, ?)
+        `INSERT INTO mailboxes (id, provider, email, name, refresh_enc, access_enc, access_expires, status, created_at, refreshed_at, can_rules, supplier_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'ok', ?, ?, ?, ?)
          ON CONFLICT (provider, email) DO UPDATE SET
            name = excluded.name, refresh_enc = excluded.refresh_enc, access_enc = excluded.access_enc,
-           access_expires = excluded.access_expires, status = 'ok', last_error = NULL, refreshed_at = excluded.refreshed_at, can_rules = excluded.can_rules`,
+           access_expires = excluded.access_expires, status = 'ok', last_error = NULL, refreshed_at = excluded.refreshed_at, can_rules = excluded.can_rules,
+           supplier_id = COALESCE(excluded.supplier_id, mailboxes.supplier_id)`,
         recordId(),
         name,
         who.email,
@@ -76,8 +77,9 @@ emailsOAuthRouter.get('/emails/oauth/:provider/callback', async (req, res) => {
         at,
         at,
         provider.hasRules(tokens.scope ?? '') ? 1 : 0,
+        supplier?.id ?? null,
       ),
-      auditStatement(at, state.user, 'emails.connect', 'mailboxes', null, { provider: name, email: who.email }),
+      auditStatement(at, state.user ?? null, 'emails.connect', 'mailboxes', null, { provider: name, email: who.email, ...(supplier ? { supplier: supplier.name } : {}) }),
     ])
     // the new mailbox gets the rules straight away; a failure here is retried by the page and the nightly run
     const [saved] = (await allMailboxes()).filter((mailbox) => mailbox.provider === name && mailbox.email === who.email)
@@ -257,6 +259,8 @@ emailsRouter.post('/emails/remove', async (req, res) => {
   forgetToken(mailbox.id)
   res.json({ ok: true })
 })
+
+addSupplierAdminRoutes(emailsRouter)
 
 // ---------------------------------------------------------------- inbox rules
 

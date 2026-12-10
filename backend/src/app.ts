@@ -3,6 +3,7 @@ import { authRouter } from './auth/routes'
 import { authenticate } from './auth/session'
 import { dataRouter } from './data/routes'
 import { emailsOAuthRouter, emailsRouter } from './emails/routes'
+import { supplierPublicRouter } from './emails/supplierRoutes'
 import { settings } from './env'
 import { executorRouter } from './executor/routes'
 import { facebookRouter } from './facebook/routes'
@@ -55,6 +56,8 @@ api.use((req, res, next) => {
 api.use('/auth', authRouter)
 // the return from a mailbox sign-in; it checks its own signed state (src/emails/routes.ts)
 api.use(emailsOAuthRouter)
+// a supplier's private link; the key in the address is its only access (src/emails/supplierRoutes.ts)
+api.use(supplierPublicRouter)
 api.use(authenticate)
 api.use('/data', dataRouter)
 api.use('/users', usersRouter)

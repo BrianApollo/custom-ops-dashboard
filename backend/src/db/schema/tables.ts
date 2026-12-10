@@ -67,6 +67,10 @@ export const profiles = sqliteTable('profiles', {
   fbEmailSource: text('fb_email_source'),
   // the mailbox the team made, kept apart from the Facebook login email
   mailboxEmail: text('mailbox_email'),
+  // the phone number the team put on the Facebook account; never part of what a supplier delivers
+  phoneNumber: text('phone_number'),
+  // who the profile was bought from; a free tag the staff fill in
+  supplier: text('supplier'),
   ...timestamps,
 })
 

@@ -17,6 +17,10 @@ export const F = {
   twoFa: 'Profile 2FA',
   recoveryCodes: 'Recovery Codes',
   mailboxEmail: 'Mailbox Email',
+  // added by the team; a supplier never delivers one
+  phone: 'Phone Number',
+  // who the profile came from
+  supplier: 'Supplier',
   mailboxPassword: 'Profile Email Password',
   recoveryEmail: 'Profile Security Email',
   recoveryPassword: 'Security Email Password',
@@ -35,7 +39,7 @@ export const F = {
 } as const
 
 // what the sidebar needs for every profile
-export const LIST_FIELDS = [F.name, F.status, F.profileId, F.fbUid, F.uid, F.fbEmail, F.fbEmailSource, F.mailboxEmail, F.setupComplete, F.original, F.fbPassword, F.twoFa, F.mailboxPassword, F.recoveryEmail, F.recoveryPassword]
+export const LIST_FIELDS = [F.name, F.status, F.profileId, F.fbUid, F.uid, F.fbEmail, F.fbEmailSource, F.mailboxEmail, F.setupComplete, F.original, F.fbPassword, F.twoFa, F.mailboxPassword, F.recoveryEmail, F.recoveryPassword, F.supplier]
 
 // keys inside `Original Data`
 export type ReceivedKey = 'userId' | 'password' | 'twoFaKey' | 'email' | 'emailPassword' | 'recoveryEmail' | 'recoveryEmailPassword' | 'cookies' | 'proxy'

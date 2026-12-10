@@ -5,7 +5,7 @@ import { useAuth } from '../auth'
 import type { Mailbox, ProviderId, ProviderInfo } from '../components/emails/model'
 import { AddProfile } from '../components/profile-hub/AddProfile'
 import { indexMailboxes } from '../components/profile-hub/EmailStatus'
-import { LIST_FIELDS } from '../components/profile-hub/model'
+import { F, LIST_FIELDS } from '../components/profile-hub/model'
 import { ProfileList } from '../components/profile-hub/ProfileList'
 import { ProfilePane, type Draft } from '../components/profile-hub/ProfilePane'
 import { button, Tip } from '../components/ui'
@@ -85,6 +85,14 @@ function Hub() {
       })
   }
 
+  // suppliers who have a mailbox link on the Emails page; offered as tags beside the names already in use
+  const [linkSuppliers, setLinkSuppliers] = useState<string[]>([])
+  useEffect(() => {
+    api<{ suppliers: { name: string }[] }>('/emails/suppliers')
+      .then((res) => setLinkSuppliers(res.suppliers.map((supplier) => supplier.name)))
+      .catch(() => undefined)
+  }, [version])
+
   useEffect(() => {
     if (!selectedId) return
     let stale = false
@@ -116,6 +124,11 @@ function Hub() {
   const linkNames = useMemo(
     () => ({ 'Linked BM': names(bms.records, 'BM Name'), 'Linked Pages': names(pages.records, 'Page Name') }),
     [bms.records, pages.records],
+  )
+
+  const supplierNames = useMemo(
+    () => [...new Set([...linkSuppliers, ...records.map((item) => text(item, F.supplier))].filter(Boolean))].sort((a, b) => a.localeCompare(b)),
+    [linkSuppliers, records],
   )
 
   const record = selectedId ? details[selectedId] : undefined
@@ -195,6 +208,7 @@ function Hub() {
               providers={providers}
               onConnect={connect}
               connecting={connecting}
+              suppliers={supplierNames}
             />
           )}
         </div>
