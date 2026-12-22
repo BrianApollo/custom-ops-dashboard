@@ -21,16 +21,6 @@ export interface EmailRule {
   action: 'delete' | 'read'
 }
 
-// What an auto-delete rule looks for: every text that is filled in has to match,
-// and the email has to be older than `before` (unix seconds)
-export interface OldQuery {
-  from: string
-  subject: string
-  // a Gmail label or an Outlook folder, by name; '' for anywhere
-  label: string
-  before: number
-}
-
 export interface Person {
   name: string
   email: string
@@ -79,12 +69,6 @@ export interface Provider {
   // to the mailbox's own Deleted Items or Trash, where it can still be recovered
   trash(token: string, id: string): Promise<void>
   clearBatch(token: string, size: number): Promise<{ found: number; moved: number; error: string }>
-  // ids of up to `size` emails an auto-delete rule matches; Trash and Deleted Items are left out
-  findOld(token: string, mailboxId: string, query: OldQuery, size: number): Promise<string[]>
-  // moves them to Trash or Deleted Items in one request
-  trashMany(token: string, ids: string[]): Promise<{ moved: number; error: string }>
-  // the Gmail labels or Outlook folders an auto-delete rule can be limited to
-  labels(token: string, mailboxId: string): Promise<string[]>
   // whether a sign-in's `scope` includes setting inbox rules
   hasRules(scope: string): boolean
   // sets the rule inside the mailbox and returns the provider's id for it

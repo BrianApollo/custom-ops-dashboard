@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer'
 import { settings } from '../env'
-import { ProviderError, type EmailRule, type OldQuery, type Person, type Provider, type Tokens } from './provider'
+import { ProviderError, type EmailRule, type Person, type Provider, type Tokens } from './provider'
 
 // Gmail and Google Workspace mailboxes, through the Gmail API
 
@@ -147,39 +147,6 @@ const filterOf = (rule: EmailRule) => ({
   action: rule.action === 'delete' ? { addLabelIds: ['TRASH'] } : { removeLabelIds: ['UNREAD'] },
 })
 
-interface GmailLabel {
-  id: string
-  name: string
-  type?: string
-}
-
-// the labels a person made; Gmail's own (INBOX, CATEGORY_…) are left out, bar the inbox
-const userLabels = async (accessToken: string) => ((await gmail<{ labels?: GmailLabel[] }>(accessToken, '/labels')).labels ?? []).filter((label) => label.type === 'user' || label.id === 'INBOX')
-
-const labelName = (label: GmailLabel) => (label.id === 'INBOX' ? 'Inbox' : label.name)
-
-// a phrase for Gmail's search box
-const quoted = (text: string) => `"${text.replace(/"/g, '')}"`
-
-// What Gmail's search box would be given for an auto-delete rule, without the label
-export const oldSearch = (query: OldQuery) =>
-  [query.from && `from:${quoted(query.from)}`, query.subject && `subject:${quoted(query.subject)}`, `before:${query.before}`, '-in:chats', '-in:draft'].filter(Boolean).join(' ')
-
-async function trashIds(accessToken: string, ids: string[]) {
-  if (ids.length === 0) return { moved: 0, error: '' }
-  const answers = await batch<GmailMessage>(
-    accessToken,
-    ids.map((id) => ({ method: 'POST', path: `/gmail/v1/users/me/messages/${id}/trash` })),
-  )
-  let moved = 0
-  let error = ''
-  for (const answer of answers) {
-    if (answer.status === 200) moved++
-    else error = answer.body?.error?.message ?? `Gmail error ${answer.status || 'no answer'}`
-  }
-  return { moved, error }
-}
-
 export const google: Provider = {
   label: 'Gmail',
   clearBatchSize: 50,
@@ -295,25 +262,17 @@ export const google: Provider = {
   async clearBatch(accessToken, size) {
     const page = await gmail<{ messages?: { id: string }[] }>(accessToken, `/messages?${new URLSearchParams({ maxResults: String(size), labelIds: 'INBOX' })}`)
     const ids = (page.messages ?? []).map((m) => m.id)
-    return { found: ids.length, ...(await trashIds(accessToken, ids)) }
-  },
-
-  // Gmail leaves Trash and Spam out of a search by default
-  async findOld(accessToken, _mailboxId, query, size) {
-    const params = new URLSearchParams({ maxResults: String(size), q: oldSearch(query) })
-    if (query.label) {
-      const label = (await userLabels(accessToken)).find((item) => labelName(item).toLowerCase() === query.label.toLowerCase())
-      // a label that was renamed or removed matches nothing, instead of the whole mailbox
-      if (!label) throw new ProviderError(`This mailbox has no label called "${query.label}"`)
-      params.set('labelIds', label.id)
+    if (ids.length === 0) return { found: 0, moved: 0, error: '' }
+    const answers = await batch<GmailMessage>(
+      accessToken,
+      ids.map((id) => ({ method: 'POST', path: `/gmail/v1/users/me/messages/${id}/trash` })),
+    )
+    let moved = 0
+    let error = ''
+    for (const answer of answers) {
+      if (answer.status === 200) moved++
+      else error = answer.body?.error?.message ?? `Gmail error ${answer.status || 'no answer'}`
     }
-    const page = await gmail<{ messages?: { id: string }[] }>(accessToken, `/messages?${params}`)
-    return (page.messages ?? []).map((m) => m.id)
-  },
-
-  trashMany: trashIds,
-
-  async labels(accessToken) {
-    return (await userLabels(accessToken)).map(labelName).sort((a, b) => a.localeCompare(b))
+    return { found: ids.length, moved, error }
   },
 }
