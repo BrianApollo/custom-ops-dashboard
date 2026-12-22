@@ -6,6 +6,7 @@ import { badRequest, forbidden } from '../lib/errors'
 import { recordId } from '../lib/ids'
 import { isAdmin } from '../permissions'
 import { decrypt, encrypt, readState, signState } from './crypto'
+import { allCleanupRules, findMatches, forgetMailboxCleanup, oneCleanupRule, runCleanupRule } from './cleanup'
 import { callbackUrl, isProvider, param } from './http'
 import { allMailboxes, forgetToken, oneMailbox, PROVIDERS, publicMailbox, upstream, withToken } from './mailboxes'
 import { allLinks, allRules, forgetMailboxRules, syncMailbox } from './rules'
@@ -254,6 +255,7 @@ emailsRouter.post('/emails/remove', async (req, res) => {
   await batch([
     sql('DELETE FROM mailboxes WHERE id = ?', mailbox.id),
     ...forgetMailboxRules(mailbox.id),
+    forgetMailboxCleanup(mailbox.id),
     auditStatement(at, currentUser(res).id, 'emails.remove', 'mailboxes', mailbox.id, { provider: mailbox.provider, email: mailbox.email }),
   ])
   forgetToken(mailbox.id)
@@ -327,4 +329,136 @@ emailsRouter.post('/emails/rules/remove', async (req, res) => {
 // POST /emails/rules/sync?mailbox=: set the rules this mailbox is missing and take out the ones being removed
 emailsRouter.post('/emails/rules/sync', async (req, res) => {
   res.json(await syncMailbox(await oneMailbox(param(req, 'mailbox'))))
+})
+
+// ---------------------------------------------------------------- auto-delete rules
+
+// one hour to one year
+const MAX_HOURS = 24 * 366
+
+const publicCleanup = (rule: Awaited<ReturnType<typeof allCleanupRules>>[number]) => ({
+  id: rule.id,
+  mailbox: rule.mailbox_id,
+  from: rule.from_contains,
+  subject: rule.subject_contains,
+  label: rule.label,
+  hours: rule.older_than_hours,
+  active: Boolean(rule.active),
+  lastRun: rule.last_run_at,
+  lastMoved: rule.last_moved,
+  totalMoved: rule.total_moved,
+  error: rule.last_error ?? '',
+})
+
+// what a rule is made of, read from a request body
+function cleanupFields(body: Record<string, unknown>) {
+  const [from, subject, label] = [text(body.from), text(body.subject), text(body.label)]
+  const hours = Math.round(Number(body.hours))
+  // a rule with no condition would empty the whole mailbox
+  if (!from && !subject && !label) throw badRequest('Say which emails: a sender, a subject or a label')
+  if (!Number.isFinite(hours) || hours < 1 || hours > MAX_HOURS) throw badRequest('The age has to be between 1 hour and 1 year', 'hours')
+  return { from, subject, label, hours }
+}
+
+async function ruleAndMailbox(id: string) {
+  const rule = await oneCleanupRule(id)
+  if (!rule) throw badRequest('That rule does not exist', 'rule')
+  return { rule, mailbox: await oneMailbox(rule.mailbox_id) }
+}
+
+// GET /emails/cleanup: every auto-delete rule and the mailboxes they can be made for
+emailsRouter.get('/emails/cleanup', async (_req, res) => {
+  const [rules, mailboxes] = await Promise.all([allCleanupRules(), allMailboxes()])
+  res.json({ mailboxes: mailboxes.map(publicMailbox), rules: rules.map(publicCleanup) })
+})
+
+// GET /emails/cleanup/labels?mailbox=: the Gmail labels or Outlook folders a rule can be limited to
+emailsRouter.get('/emails/cleanup/labels', async (req, res) => {
+  const mailbox = await oneMailbox(param(req, 'mailbox'))
+  const labels = await withToken(mailbox, (token, provider) => provider.labels(token, mailbox.id)).catch((err) => {
+    throw upstream(err)
+  })
+  res.json({ labels })
+})
+
+// POST /emails/cleanup/preview {mailbox, from, subject, label, hours}: how many emails
+// the rule would move right now, and a few of them. Nothing is changed.
+emailsRouter.post('/emails/cleanup/preview', async (req, res) => {
+  const body = (req.body ?? {}) as Record<string, unknown>
+  const mailbox = await oneMailbox(String(body.mailbox ?? ''))
+  const fields = cleanupFields(body)
+  const rule = { from_contains: fields.from, subject_contains: fields.subject, label: fields.label, older_than_hours: fields.hours }
+  const size = 50
+  const examples = await withToken(mailbox, async (token, provider) => {
+    const ids = await findMatches(mailbox, rule, size)
+    const shown = await Promise.all(ids.slice(0, 5).map((id) => provider.get(token, id).then((m) => ({ subject: m.subject, from: m.from, date: m.date }))))
+    return { count: ids.length, shown }
+  }).catch((err) => {
+    throw upstream(err)
+  })
+  res.json({ count: examples.count, atLeast: examples.count === size, examples: examples.shown })
+})
+
+// POST /emails/cleanup {mailbox, from, subject, label, hours}: a new rule. It first runs on the next hour.
+emailsRouter.post('/emails/cleanup', async (req, res) => {
+  const body = (req.body ?? {}) as Record<string, unknown>
+  const mailbox = await oneMailbox(String(body.mailbox ?? ''))
+  const fields = cleanupFields(body)
+  const same = (await allCleanupRules()).find(
+    (rule) => rule.mailbox_id === mailbox.id && rule.from_contains === fields.from && rule.subject_contains === fields.subject && rule.label.toLowerCase() === fields.label.toLowerCase(),
+  )
+  if (same) throw badRequest('This mailbox already has a rule for exactly these emails')
+  const id = recordId()
+  const at = nowIso()
+  await batch([
+    sql(
+      'INSERT INTO email_cleanup_rules (id, mailbox_id, from_contains, subject_contains, label, older_than_hours, active, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)',
+      id,
+      mailbox.id,
+      fields.from,
+      fields.subject,
+      fields.label,
+      fields.hours,
+      currentUser(res).id,
+      at,
+    ),
+    auditStatement(at, currentUser(res).id, 'emails.cleanup.create', 'email_cleanup_rules', id, { email: mailbox.email, ...fields }),
+  ])
+  res.json({ id })
+})
+
+// POST /emails/cleanup/update?rule= {active?, hours?}: pause or resume a rule, or change its age
+emailsRouter.post('/emails/cleanup/update', async (req, res) => {
+  const { rule, mailbox } = await ruleAndMailbox(param(req, 'rule'))
+  const body = (req.body ?? {}) as Record<string, unknown>
+  const active = typeof body.active === 'boolean' ? (body.active ? 1 : 0) : rule.active
+  const hours = body.hours === undefined ? rule.older_than_hours : Math.round(Number(body.hours))
+  if (!Number.isFinite(hours) || hours < 1 || hours > MAX_HOURS) throw badRequest('The age has to be between 1 hour and 1 year', 'hours')
+  const at = nowIso()
+  await batch([
+    sql('UPDATE email_cleanup_rules SET active = ?, older_than_hours = ? WHERE id = ?', active, hours, rule.id),
+    auditStatement(at, currentUser(res).id, 'emails.cleanup.update', 'email_cleanup_rules', rule.id, { email: mailbox.email, active: Boolean(active), hours }),
+  ])
+  res.json({ ok: true })
+})
+
+// POST /emails/cleanup/remove?rule=: stop a rule for good. Emails it already moved stay in Trash.
+emailsRouter.post('/emails/cleanup/remove', async (req, res) => {
+  const { rule, mailbox } = await ruleAndMailbox(param(req, 'rule'))
+  const at = nowIso()
+  await batch([
+    sql('DELETE FROM email_cleanup_rules WHERE id = ?', rule.id),
+    auditStatement(at, currentUser(res).id, 'emails.cleanup.remove', 'email_cleanup_rules', rule.id, { email: mailbox.email, from: rule.from_contains, subject: rule.subject_contains, label: rule.label }),
+  ])
+  res.json({ ok: true })
+})
+
+// POST /emails/cleanup/run?rule=: run one rule now, a batch or two at a time. The
+// page calls again while `more`, so a big backlog never outlives a request.
+emailsRouter.post('/emails/cleanup/run', async (req, res) => {
+  const { rule, mailbox } = await ruleAndMailbox(param(req, 'rule'))
+  if (param(req, 'first') === '1') {
+    await auditStatement(nowIso(), currentUser(res).id, 'emails.cleanup.run', 'email_cleanup_rules', rule.id, { email: mailbox.email }).run()
+  }
+  res.json(await runCleanupRule(mailbox, rule, 2))
 })

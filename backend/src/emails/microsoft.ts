@@ -1,5 +1,5 @@
 import { settings } from '../env'
-import { ProviderError, type EmailRule, type Person, type Provider, type Tokens } from './provider'
+import { ProviderError, type EmailRule, type OldQuery, type Person, type Provider, type Tokens } from './provider'
 
 // Outlook, Hotmail and Microsoft 365 mailboxes, through Microsoft Graph
 
@@ -104,6 +104,41 @@ const seconds = (iso: string) => Math.floor(Date.parse(iso) / 1000)
 
 const ruleName = (rule: EmailRule) =>
   [rule.from && `from ${rule.from}`, rule.subject && `subject ${rule.subject}`, rule.body && `body ${rule.body}`].filter(Boolean).join(', ') + (rule.action === 'delete' ? ' -> delete' : ' -> read')
+
+// a text inside an OData filter
+const odata = (text: string) => text.replace(/'/g, "''")
+
+// The OData filter for an auto-delete rule. The date comes first, as Graph wants for the sort that goes with it.
+export const oldFilter = (query: OldQuery) =>
+  [
+    `receivedDateTime lt ${new Date(query.before * 1000).toISOString()}`,
+    query.from && `(contains(from/emailAddress/address,'${odata(query.from)}') or contains(from/emailAddress/name,'${odata(query.from)}'))`,
+    query.subject && `contains(subject,'${odata(query.subject)}')`,
+  ]
+    .filter(Boolean)
+    .join(' and ')
+
+async function moveToDeleted(accessToken: string, ids: string[]) {
+  let moved = 0
+  let error = ''
+  // Graph allows 20 calls in one batch request
+  for (let at = 0; at < ids.length; at += 20) {
+    const batch = await post<BatchResponse>(accessToken, '/$batch', {
+      requests: ids.slice(at, at + 20).map((id, index) => ({
+        id: String(index),
+        method: 'POST',
+        url: `/me/messages/${encodeURIComponent(id)}/move`,
+        headers: { 'Content-Type': 'application/json' },
+        body: { destinationId: 'deleteditems' },
+      })),
+    })
+    for (const res of batch.responses ?? []) {
+      if (res.status < 300) moved++
+      else error = res.body?.error?.message ?? `Microsoft error ${res.status}`
+    }
+  }
+  return { moved, error }
+}
 
 export const microsoft: Provider = {
   label: 'Outlook',
@@ -225,22 +260,34 @@ export const microsoft: Provider = {
   async clearBatch(accessToken, size) {
     const page = await graph<{ value?: { id: string }[] }>(accessToken, `/me/mailFolders/inbox/messages?$top=${size}&$select=id`)
     const ids = (page.value ?? []).map((m) => m.id)
-    if (ids.length === 0) return { found: 0, moved: 0, error: '' }
-    const batch = await post<BatchResponse>(accessToken, '/$batch', {
-      requests: ids.map((id, index) => ({
-        id: String(index),
-        method: 'POST',
-        url: `/me/messages/${encodeURIComponent(id)}/move`,
-        headers: { 'Content-Type': 'application/json' },
-        body: { destinationId: 'deleteditems' },
-      })),
-    })
-    let moved = 0
-    let error = ''
-    for (const res of batch.responses ?? []) {
-      if (res.status < 300) moved++
-      else error = res.body?.error?.message ?? `Microsoft error ${res.status}`
+    return { found: ids.length, ...(await moveToDeleted(accessToken, ids)) }
+  },
+
+  async findOld(accessToken, mailboxId, query, size) {
+    const known = await folders(accessToken, mailboxId)
+    let from = '/me/messages'
+    if (query.label) {
+      const id = Object.keys(known.names).find((key) => known.names[key].toLowerCase() === query.label.toLowerCase())
+      // a folder that was renamed or removed matches nothing, instead of the whole mailbox
+      if (!id) throw new ProviderError(`This mailbox has no folder called "${query.label}"`)
+      if (id === known.trash) return []
+      from = `/me/mailFolders/${encodeURIComponent(id)}/messages`
     }
-    return { found: ids.length, moved, error }
+    const page = await graph<{ value?: GraphMessage[] }>(
+      accessToken,
+      `${from}?${new URLSearchParams({ $filter: oldFilter(query), $orderby: 'receivedDateTime desc', $top: String(size), $select: 'id,parentFolderId' })}`,
+    )
+    // what is already in Deleted Items stays there
+    return (page.value ?? []).filter((m) => !known.trash || m.parentFolderId !== known.trash).map((m) => m.id)
+  },
+
+  trashMany: moveToDeleted,
+
+  async labels(accessToken, mailboxId) {
+    const known = await folders(accessToken, mailboxId)
+    return Object.entries(known.names)
+      .filter(([id]) => id !== known.trash)
+      .map(([, name]) => name)
+      .sort((a, b) => a.localeCompare(b))
   },
 }

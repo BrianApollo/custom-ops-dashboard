@@ -1,7 +1,8 @@
-import { ArrowLeft, Filter, Link2, RefreshCw, Search, UserRound } from 'lucide-react'
+import { ArrowLeft, Filter, Link2, RefreshCw, Search, Timer, UserRound } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { useAuth } from '../auth'
+import { Cleanup } from '../components/emails/Cleanup'
 import { MailboxList, ProviderBadge } from '../components/emails/MailboxList'
 import { MessageList } from '../components/emails/MessageList'
 import { PROVIDER_LABEL, type Mailbox, type Message, type MessagePage, type ProviderId, type ProviderInfo } from '../components/emails/model'
@@ -31,7 +32,9 @@ function Inbox() {
   const rulesView = params.get('view') === 'rules'
   // the suppliers and their private links, in place of the emails
   const suppliersView = params.get('view') === 'suppliers'
-  const sideView = rulesView || suppliersView
+  // the auto-delete rules, in place of the emails
+  const cleanupView = params.get('view') === 'cleanup'
+  const sideView = rulesView || suppliersView || cleanupView
 
   const [mailboxes, setMailboxes] = useState<Mailbox[]>()
   const [providers, setProviders] = useState<ProviderInfo[]>([])
@@ -223,7 +226,7 @@ function Inbox() {
   return (
     <>
       <div className="flex max-w-[1500px] flex-wrap items-start justify-between gap-4">
-        <h1 className="text-2xl font-semibold tracking-tight">{rulesView ? 'Email rules' : suppliersView ? 'Email suppliers' : 'Emails'}</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">{rulesView ? 'Email rules' : suppliersView ? 'Email suppliers' : cleanupView ? 'Auto-delete rules' : 'Emails'}</h1>
         <div className="flex items-center gap-2">
           {sideView ? (
             <button type="button" onClick={() => setParams(selected ? { mailbox: selected } : {}, { replace: true })} className={button.secondary}>
@@ -235,6 +238,10 @@ function Inbox() {
               <button type="button" onClick={() => setParams({ view: 'rules' }, { replace: true })} className={button.secondary}>
                 <Filter className="size-4" />
                 Rules
+              </button>
+              <button type="button" onClick={() => setParams({ view: 'cleanup' }, { replace: true })} className={button.secondary}>
+                <Timer className="size-4" />
+                Auto-delete
               </button>
               <button type="button" onClick={() => setParams({ view: 'suppliers' }, { replace: true })} className={button.secondary}>
                 <Link2 className="size-4" />
@@ -253,6 +260,10 @@ function Inbox() {
       {suppliersView ? (
         <div className="mt-4">
           <Suppliers onExpired={expire} />
+        </div>
+      ) : cleanupView ? (
+        <div className="mt-4">
+          <Cleanup onExpired={expire} />
         </div>
       ) : rulesView ? (
         <div className="mt-4 space-y-3">
