@@ -24,7 +24,7 @@ const BM_AD_ACCOUNTS = link('business_managers', 'Linked Ad Accs')
 // replaced whole from the ad account's side, for the same reason
 const ACCOUNT_PIXELS = link('ad_accounts', 'Linked Pixels')
 
-const ACCOUNT_FIELDS = 'id,name,account_status,currency,amount_spent,timezone_name,business{id,name}'
+const ACCOUNT_FIELDS = 'id,name,account_status,currency,amount_spent,timezone_name,business{id,name},funding_source_details'
 const PIXEL_FIELDS = 'id,name,last_fired_time,is_unavailable,owner_business{id,name}'
 const fbAccountId = (account: FbObject) => String(account.id).replace(/^act_/, '')
 
@@ -272,16 +272,18 @@ async function syncWithToken(profileId: string, actorId: string | null) {
         const status = AD_ACCOUNT_STATUS[a.account_status] ?? 'Unknown'
         const spent = a.amount_spent === undefined ? null : Number(a.amount_spent) / 100
         const owner = bms.find(a.business?.id) ?? null
+        // "Mastercard *1786"; only some logins are shown it, so a sync that sees none keeps what is stored
+        const card = (a.funding_source_details?.display_string as string | undefined) ?? null
         return fresh
           ? sql(
-              `INSERT INTO ad_accounts (id, ad_acc_id, ad_acc_name, ad_acc_status, currency, amount_spent, timezone, owner_bm_id, last_synced, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-              id, fb, a.name, status, a.currency ?? null, spent, a.timezone_name ?? null, owner, now, now, now,
+              `INSERT INTO ad_accounts (id, ad_acc_id, ad_acc_name, ad_acc_status, currency, amount_spent, timezone, owner_bm_id, card, last_synced, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              id, fb, a.name, status, a.currency ?? null, spent, a.timezone_name ?? null, owner, card, now, now, now,
             )
           : sql(
               `UPDATE ad_accounts SET ad_acc_name = ?, ad_acc_status = ?, currency = ?, amount_spent = ?, timezone = ?, owner_bm_id = ?,
-                 last_synced = ?, updated_at = ? WHERE id = ?`,
-              a.name, status, a.currency ?? null, spent, a.timezone_name ?? null, owner, now, now, id,
+                 card = coalesce(?, card), last_synced = ?, updated_at = ? WHERE id = ?`,
+              a.name, status, a.currency ?? null, spent, a.timezone_name ?? null, owner, card, now, now, id,
             )
       })
 

@@ -130,6 +130,9 @@ export const adAccounts = sqliteTable(
     amountSpent: real('amount_spent'),
     lastSynced: text('last_synced'),
     hidden: checkbox('hidden'),
+    // we are running on it now (set by hand), and the card Facebook shows on it (from the sync)
+    inUse: checkbox('in_use'),
+    card: text('card'),
     ownerBmId: parent('owner_bm_id', () => businessManagers),
     ...timestamps,
   },
@@ -152,6 +155,8 @@ export const pages = sqliteTable(
     fanCount: integer('fan_count'),
     lastSynced: text('last_synced'),
     hidden: checkbox('hidden'),
+    // we run ads on this page (set by hand)
+    inUse: checkbox('in_use'),
     ...timestamps,
   },
   (t) => [index('idx_pages_page_id').on(t.pageId)],

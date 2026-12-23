@@ -191,6 +191,10 @@ export const TABLES: TableMapping[] = [
       'Linked BM': junction('business_manager_ad_accounts', 'ad_account_id', 'business_manager_id', 'business_managers', 'b'),
       // D1 only, filled by the Facebook sync
       'Linked Pixels': junction('ad_account_pixels', 'ad_account_id', 'pixel_id', 'pixels', 'a'),
+      // D1 only. In Use = we are running on it now, set by hand on the Ad Accounts page.
+      // Card = the card Facebook shows on the account, written by the sync when a login may see it.
+      'In Use': { kind: 'column', column: 'in_use', type: 'checkbox', d1Only: true },
+      Card: d1Only('card'),
     },
   },
   {
@@ -208,6 +212,8 @@ export const TABLES: TableMapping[] = [
       'Last Synced': text('last_synced'),
       Hidden: checkbox('hidden'),
       'Linked Profiles': junction('profile_pages', 'page_id', 'profile_id', 'profiles', 'b'),
+      // D1 only: we run ads on this page, set by hand on the Pages page
+      'In Use': { kind: 'column', column: 'in_use', type: 'checkbox', d1Only: true },
     },
   },
   {
