@@ -45,8 +45,10 @@ export async function assignToSystemUser(admin: Pick<FacebookClient, 'list' | 'b
     // "nothing" there would report a business as done when it was never looked at.
     const held = new Map<string, FbObject>()
     for (const edge of group.edges) {
-      const items = await admin.list(`${fbBmId}/${edge}`, { fields: 'id,name', limit: 200 })
-      for (const item of items) held.set(bare(item.id), item)
+      const items = await admin.list(`${fbBmId}/${edge}`, { fields: group.kind === 'pixel' ? 'id,name,is_unavailable' : 'id,name', limit: 200 })
+      // A pixel Facebook has switched off for ads is left out: assigning it is refused every time
+      // (seen on Dolla H 2, 2026-12-24: 6 of its 7 shared pixels) and it could not be used anyway.
+      for (const item of items) if (!item.is_unavailable) held.set(bare(item.id), item)
     }
     // what the system user has already
     const has = new Map<string, string[]>()
