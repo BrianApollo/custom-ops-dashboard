@@ -1212,19 +1212,18 @@ function ShareBox({ help, copied, onCopy, onClose, onChanged }: { help: ShareHel
 
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <Tip label="Looks on Facebook at this one share only">
-          <button onClick={check} disabled={checking} className={button.secondary}>
+          {/* in the colour of the step numbers above it */}
+          <button onClick={check} disabled={checking} className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-semibold text-white disabled:opacity-70 ${WAY[chosen.kind].button}`}>
             <RefreshCcw className={`size-4 ${checking ? 'animate-spin' : ''}`} />
             {checking ? 'Checking…' : 'Check'}
           </button>
         </Tip>
-        {result ? (
+        {result && (
           <span data-check={result.state} className={`inline-flex items-center gap-1.5 rounded-full border-[1.5px] px-3 py-1 font-medium ${RESULT[result.state].look}`}>
             {result.state === 'connected' && <Check className="size-4" strokeWidth={3} />}
             {RESULT[result.state].text}
             {result.state === 'unknown' && result.detail ? `: ${result.detail}` : ''}
           </span>
-        ) : (
-          <span className="text-xs text-neutral-500">when done</span>
         )}
       </div>
     </div>
