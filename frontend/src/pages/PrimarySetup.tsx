@@ -1,6 +1,6 @@
-import { ArrowLeftRight, Check, ChevronDown, Clock, Plus, RefreshCcw, ShieldCheck, Trash2, X } from 'lucide-react'
+import { ArrowLeftRight, Check, ChevronDown, Clock, MessageCircle, Plus, RefreshCcw, Route, ShieldCheck, Star, Trash2, X } from 'lucide-react'
 import { Popover } from 'radix-ui'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useAuth } from '../auth'
 import {
   accountHasPixel,
@@ -9,6 +9,7 @@ import {
   EMPTY,
   inBm,
   isDown,
+  levels,
   linksOf,
   pairKey,
   parseSlots,
@@ -23,12 +24,29 @@ import {
   stageOf,
   todos,
   waysIn,
+  type Level,
   type Resolved,
   type RowKind,
   type SlotKey,
   type Slots,
 } from '../components/fb-setup/model'
-import { isDeadProfile, KINDS, statusTone, tokenState, useInfrastructure, when, type Item, type Kind, type Tone } from '../components/infrastructure/model'
+import {
+  isDeadProfile,
+  KINDS,
+  rolesOf,
+  saveTool,
+  statusTone,
+  tokenState,
+  TOOLS,
+  useInfrastructure,
+  when,
+  type Data,
+  type Item,
+  type Kind,
+  type Role,
+  type Tone,
+  type Tool,
+} from '../components/infrastructure/model'
 import { button, Combobox, Tip } from '../components/ui'
 import { useRecords } from '../data'
 import { api, ApiError, text, type ApiRecord } from '../lib/api'
@@ -46,6 +64,19 @@ interface SyncState {
 interface SyncCounts {
   errors: number
 }
+// what each profile is used for (Master, RedTrack, Re:amaze), for the small marks beside its name
+const Roles = createContext<(item: Item) => Role[]>(() => [])
+const ROLE_ICON = { Master: Star, RedTrack: Route, 'Re:amaze': MessageCircle } as const
+const ROLE_SAYS: Record<Role, string> = { Master: 'Master profile', RedTrack: 'RedTrack uses this profile', 'Re:amaze': 'Re:amaze uses this profile' }
+
+// The three levels, in the order to play them. Level 1 is the one that matters first: can the profiles get to
+// the ad accounts at all. Levels 2 and 3 are the wiring behind it, one table each.
+const LEVELS = [
+  { name: 'Reach', goal: 'Every profile reaches every ad account' },
+  { name: 'Profiles', goal: 'Every profile is in every BM' },
+  { name: 'Ad accounts', goal: 'Every ad account is in every BM' },
+] as const
+
 interface Wire {
   d: string
   waiting: boolean
@@ -70,7 +101,8 @@ export function PrimarySetup() {
   const [sync, setSync] = useState<SyncState>()
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [picked, setPicked] = useState('')
-  const [showList, setShowList] = useState(false)
+  // the level whose table is open: 1, 2 or 3
+  const [level, setLevel] = useState<number>()
   const syncing = useRef(false)
   const board = useRef<HTMLDivElement>(null)
   const [wires, setWires] = useState<Wire[]>([])
@@ -177,6 +209,16 @@ export function PrimarySetup() {
     void save({ ...slots, waiting: slots.waiting.includes(key) ? kept : [...kept, key] })
   }
 
+  async function setTool(tool: Tool, profileId: string | undefined) {
+    if (!data) return
+    try {
+      await saveTool(data, tool, profileId)
+      reload()
+    } catch (err) {
+      fail(err)
+    }
+  }
+
   // a dead asset gives its place to a backup, which leaves the backups
   function swap(dead: Item, backup: Item) {
     const row = ROWS[dead.kind as RowKind]
@@ -273,9 +315,7 @@ export function PrimarySetup() {
     items
       .filter((item) => !item.hidden && !used.has(item.id) && !isDeadProfile(item))
       .map((item) => ({ value: item.id, label: item.name, detail: item.fbId, badge: item.status || undefined }))
-  const list = todos(r)
-  const toDo = list.filter((todo) => !todo.waiting).length
-  const sent = list.length - toDo
+  const steps = levels(r)
   const dead = [...r.profiles, ...r.bms, ...r.adAccounts].filter(isDown)
   const open = (id: string) => {
     setCurrentId(id)
@@ -296,7 +336,7 @@ export function PrimarySetup() {
   const markOf = (item: Item): Mark | undefined => (pickedItem ? (marks.get(item.key) ?? 'other') : undefined)
 
   return (
-    <div>
+    <Roles.Provider value={(item) => rolesOf(data, item)}>
       <div className="flex flex-wrap items-center gap-2">
         {/* every setup side by side, each with its own ring; the open one is the title and can be renamed */}
         {setups.records.map((record) => {
@@ -337,9 +377,6 @@ export function PrimarySetup() {
             <Plus className="size-4" />
           </button>
         </Tip>
-        <Needed kind="page" items={r.pages} options={candidates(data.pages)} onAdd={(id) => add('pages', id)} onRemove={(id) => remove('pages', id)} />
-        <Needed kind="pixel" items={r.pixels} options={candidates(data.pixels)} onAdd={(id) => add('pixels', id)} onRemove={(id) => remove('pixels', id)} />
-        <span className="flex-1" />
         {confirmDelete ? (
           <>
             <button onClick={deleteSetup} className={`${button.secondary} border-red-300 text-red-700`}>
@@ -356,23 +393,18 @@ export function PrimarySetup() {
             </button>
           </Tip>
         )}
-        <button onClick={() => setShowList(!showList)} aria-expanded={showList} className={button.secondary}>
-          Connections
-          <span className={`tabular-nums ${toDo ? 'text-amber-700' : 'text-emerald-700'}`}>{toDo}</span>
-          {sent > 0 && (
-            <span className="inline-flex items-center gap-0.5 text-blue-700 tabular-nums">
-              <Clock className="size-3.5" aria-label="Waiting" />
-              {sent}
-            </span>
-          )}
-          <ChevronDown className={`size-4 ${showList ? 'rotate-180' : ''}`} />
-        </button>
-        <Tip label={lastSyncs.length ? `Last synced ${when(lastSyncs[0])}` : 'Not synced yet'}>
-          <button onClick={runSync} disabled={isSyncing || !syncable.length} className={button.primary}>
-            <RefreshCcw className={`size-4 ${isSyncing ? 'animate-spin' : ''}`} />
-            {isSyncing ? `${sync.done + 1} of ${sync.total}` : 'Sync'}
-          </button>
-        </Tip>
+        <Needed kind="page" items={r.pages} options={candidates(data.pages)} onAdd={(id) => add('pages', id)} onRemove={(id) => remove('pages', id)} />
+        <Needed kind="pixel" items={r.pixels} options={candidates(data.pixels)} onAdd={(id) => add('pixels', id)} onRemove={(id) => remove('pixels', id)} />
+        {/* the levels and the sync keep together at the right, and move to their own line together when it gets tight */}
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
+          <Levels list={steps} open={level} onOpen={(n) => setLevel(level === n ? undefined : n)} />
+          <Tip label={lastSyncs.length ? `Last synced ${when(lastSyncs[0])}` : 'Not synced yet'}>
+            <button onClick={runSync} disabled={isSyncing || !syncable.length} className={button.primary}>
+              <RefreshCcw className={`size-4 ${isSyncing ? 'animate-spin' : ''}`} />
+              {isSyncing ? `${sync.done + 1} of ${sync.total}` : 'Sync'}
+            </button>
+          </Tip>
+        </div>
       </div>
 
       {notice && (
@@ -447,7 +479,9 @@ export function PrimarySetup() {
       {pickedItem && pickedKey && (
         <Needs
           r={r}
+          data={data}
           item={pickedItem}
+          onTool={setTool}
           onRemove={() => {
             remove(pickedKey, pickedItem.id)
             setPicked('')
@@ -455,8 +489,8 @@ export function PrimarySetup() {
         />
       )}
 
-      {showList && <ToConnect r={r} onWait={toggleWaiting} />}
-    </div>
+      {level && <LevelTable r={r} n={level} level={steps[level - 1]} onWait={toggleWaiting} />}
+    </Roles.Provider>
   )
 }
 
@@ -568,6 +602,7 @@ function Tile({ r, item, mark, onPick }: { r: Resolved; item: Item; mark?: Mark;
       <span className="min-w-0 flex-1 truncate font-medium" title={item.name}>
         {item.name}
       </span>
+      <RoleMarks item={item} />
       {item.kind === 'adAccount' && state !== 'down' && <Spend account={item} />}
       {ways?.safe && (
         <Tip label={`Backed up: ${ways.bms} BMs and ${ways.profiles} profiles reach it`}>
@@ -678,7 +713,7 @@ function Needed({ kind, items, options, onAdd, onRemove }: { kind: Kind; items: 
   const plural = KINDS[kind].plural
   return (
     <Popover.Root>
-      <Popover.Trigger className="inline-flex max-w-72 items-center gap-1.5 rounded-full border border-neutral-300 px-3 py-1 text-xs text-neutral-600 hover:border-neutral-400 focus-visible:outline-2 focus-visible:outline-blue-700">
+      <Popover.Trigger className="inline-flex max-w-52 items-center gap-1.5 rounded-full border border-neutral-300 px-3 py-1 text-xs text-neutral-600 hover:border-neutral-400 focus-visible:outline-2 focus-visible:outline-blue-700">
         <Icon className="size-3.5 shrink-0" />
         <span className="truncate">{items.length ? items.map((item) => item.name).join(' · ') : `${plural} needed`}</span>
       </Popover.Trigger>
@@ -705,7 +740,7 @@ function Needed({ kind, items, options, onAdd, onRemove }: { kind: Kind; items: 
 }
 
 // What the tapped asset still needs, in one line
-function Needs({ r, item, onRemove }: { r: Resolved; item: Item; onRemove: () => void }) {
+function Needs({ r, data, item, onTool, onRemove }: { r: Resolved; data: Data; item: Item; onTool: (tool: Tool, profileId: string | undefined) => void; onRemove: () => void }) {
   const links = linksOf(r, item)
   const missing = links.filter((link) => !link.ok && !link.waiting)
   const waiting = links.filter((link) => link.waiting)
@@ -731,6 +766,25 @@ function Needs({ r, item, onRemove }: { r: Resolved; item: Item; onRemove: () =>
       {employee.length > 0 && <span className="text-amber-700">· employee in {employee.map((link) => link.target.name).join(', ')}</span>}
       {ways && !ways.safe && <span className="text-amber-700">· not backed up</span>}
       <span className="flex-1" />
+      {/* which outside tool logs in as this profile: tap to set, tap again to clear */}
+      {item.kind === 'profile' &&
+        TOOLS.map((tool) => {
+          const Icon = ROLE_ICON[tool]
+          const on = data.tools[tool]?.profileId === item.id
+          return (
+            <button
+              key={tool}
+              onClick={() => onTool(tool, on ? undefined : item.id)}
+              aria-pressed={on}
+              className={`inline-flex items-center gap-1 self-center rounded-full border px-2 py-0.5 text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
+                on ? 'border-neutral-800 bg-neutral-800 text-white' : 'border-neutral-300 text-neutral-500 hover:border-neutral-500 hover:text-neutral-900'
+              }`}
+            >
+              <Icon className="size-3" />
+              {tool}
+            </button>
+          )
+        })}
       <button onClick={onRemove} className="text-xs text-neutral-500 underline-offset-2 hover:text-neutral-900 hover:underline">
         Remove from setup
       </button>
@@ -738,16 +792,116 @@ function Needs({ r, item, onRemove }: { r: Resolved; item: Item; onRemove: () =>
   )
 }
 
-// Behind the "Connections" button: the two tables. The share plan (what to do, most useful first)
-// stays folded away under them until someone asks for it.
-function ToConnect({ r, onWait }: { r: Resolved; onWait: (a: Item, b: Item) => void }) {
-  const list = todos(r)
-  const [plan, setPlan] = useState(false)
+// Small dark marks beside a profile's name: what it is used for
+function RoleMarks({ item }: { item: Item }) {
+  const roles = useContext(Roles)(item)
+  if (!roles.length) return null
   return (
-    <div className="mt-6">
-      {r.allProfiles.length > 0 && (r.allBms.length > 0 || r.pages.length > 0) && (
+    <span className="flex shrink-0 items-center gap-px">
+      {roles.map((role) => {
+        const Icon = ROLE_ICON[role]
+        return (
+          <Tip key={role} label={ROLE_SAYS[role]}>
+            <span data-role={role} aria-label={ROLE_SAYS[role]} className="inline-flex size-[18px] items-center justify-center rounded-full bg-neutral-800 text-white">
+              <Icon className="size-[11px]" strokeWidth={2.5} />
+            </span>
+          </Tip>
+        )
+      })}
+    </span>
+  )
+}
+
+// The three levels as buttons: a ring with the level's number that fills up, a tick once it is done.
+// The first one not finished is the one to play (amber edge). Pressing one opens its table.
+function Levels({ list, open, onOpen }: { list: Level[]; open?: number; onOpen: (n: number) => void }) {
+  const done = list.map((level) => level.need > 0 && level.have === level.need)
+  const current = done.indexOf(false)
+  return (
+    <div role="group" aria-label="Levels" className="flex items-center">
+      <span className="mr-2 text-[11px] font-bold tracking-wider text-neutral-500 uppercase">Levels</span>
+      {list.map((level, index) => (
+        <Fragment key={index}>
+          {index > 0 && <span aria-hidden className={`h-0.5 w-3 ${done[index - 1] ? 'bg-emerald-500' : 'bg-neutral-200'}`} />}
+          <LevelButton n={index + 1} level={level} done={done[index]} current={index === current} open={open === index + 1} onOpen={() => onOpen(index + 1)} />
+        </Fragment>
+      ))}
+    </div>
+  )
+}
+
+function LevelButton({ n, level, done, current, open, onOpen }: { n: number; level: Level; done: boolean; current: boolean; open: boolean; onOpen: () => void }) {
+  // the same short pop as a tile, when the level is finished while the page is open
+  const [pop, setPop] = useState(false)
+  const was = useRef(done)
+  useEffect(() => {
+    const before = was.current
+    was.current = done
+    if (before || !done) return
+    setPop(true)
+    const timer = setTimeout(() => setPop(false), 700)
+    return () => clearTimeout(timer)
+  }, [done])
+  const edge = open ? 'border-blue-700 ring-2 ring-blue-700/20' : done ? 'border-emerald-500 hover:border-emerald-600' : current ? 'border-amber-400 hover:border-amber-500' : 'border-neutral-200 hover:border-neutral-400'
+  return (
+    <button
+      onClick={onOpen}
+      aria-expanded={open}
+      aria-label={`Level ${n}: ${LEVELS[n - 1].name}, ${level.have} of ${level.need}`}
+      data-level={n}
+      data-done={done}
+      className={`inline-flex h-9 items-center gap-2 rounded-full border-[1.5px] bg-white pr-3 pl-1.5 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${edge} ${pop ? 'motion-safe:animate-pop' : ''}`}
+    >
+      {done ? (
+        <span className="inline-flex size-6 items-center justify-center rounded-full bg-emerald-600 text-white">
+          <Check className="size-3.5" strokeWidth={3.5} />
+        </span>
+      ) : (
+        <span className="relative inline-flex">
+          <Ring have={level.have} need={level.need} waiting={level.waiting} className="size-6" />
+          <span aria-hidden className="absolute inset-0 flex items-center justify-center text-[10px] font-bold text-neutral-700">
+            {n}
+          </span>
+        </span>
+      )}
+      <span className="font-medium">{LEVELS[n - 1].name}</span>
+      <span className={`text-xs tabular-nums ${done ? 'text-emerald-700' : 'text-neutral-500'}`}>
+        {level.have}/{level.need}
+      </span>
+    </button>
+  )
+}
+
+// One level's table. Level 1 is reach by any route (plain crosses); levels 2 and 3 are the wiring, where a cross
+// can be marked as sent. Backups are listed after the main rows, lighter: they are not part of the count.
+// The share plan for the level (what to do, most useful first) stays folded away until asked for.
+function LevelTable({ r, n, level, onWait }: { r: Resolved; n: number; level: Level; onWait: (a: Item, b: Item) => void }) {
+  const [plan, setPlan] = useState(false)
+  const list = todos(r).filter((todo) => todo.level === n)
+  const spare = new Set([...r.backupProfiles, ...r.backupBms, ...r.backupAdAccounts].map((item) => item.id))
+  const done = level.need > 0 && level.have === level.need
+  return (
+    <section aria-label={`Level ${n}`} className="mt-6">
+      <h2 className="mb-2.5 flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-sm">
+        <span className="text-[11px] font-bold tracking-wider text-neutral-500 uppercase">Level {n}</span>
+        <span className="font-semibold">{LEVELS[n - 1].goal}</span>
+        <span className={`tabular-nums ${done ? 'text-emerald-700' : 'text-amber-700'}`}>
+          {level.have}/{level.need}
+        </span>
+        {level.waiting > 0 && (
+          <span className="inline-flex items-center gap-1 self-center text-xs font-medium text-blue-700">
+            <Clock className="size-3.5" />
+            {level.waiting} waiting
+          </span>
+        )}
+      </h2>
+      {n === 1 && (
+        <Grid title="Ad accounts – Profiles" spare={spare} rows={r.allAccounts} groups={[{ kind: 'profile', columns: r.allProfiles, cell: (account, profile) => ({ ok: reaches(profile, account) }) }]} />
+      )}
+      {n === 2 && (
         <Grid
           title="Profiles – BMs"
+          spare={spare}
           waiting={r.waiting}
           onWait={onWait}
           rows={r.allProfiles}
@@ -765,9 +919,10 @@ function ToConnect({ r, onWait }: { r: Resolved; onWait: (a: Item, b: Item) => v
           ]}
         />
       )}
-      {r.allAccounts.length > 0 && (r.allBms.length > 0 || r.pixels.length > 0) && (
+      {n === 3 && (
         <Grid
-          title="BMs – Ad accounts"
+          title="Ad accounts – BMs"
+          spare={spare}
           waiting={r.waiting}
           onWait={onWait}
           rows={r.allAccounts}
@@ -777,13 +932,7 @@ function ToConnect({ r, onWait }: { r: Resolved; onWait: (a: Item, b: Item) => v
           ]}
         />
       )}
-      {/* reach, whatever the route: can this profile get to this ad account at all */}
-      {r.allProfiles.length > 0 && r.allAccounts.length > 0 && (
-        <Grid title="Ad accounts – Profiles, any route" rows={r.allAccounts} groups={[{ kind: 'profile', columns: r.allProfiles, cell: (account, profile) => ({ ok: reaches(profile, account) }) }]} />
-      )}
-      {list.length === 0 ? (
-        <p className="mt-4 text-sm text-emerald-700">Everything in this setup is connected.</p>
-      ) : (
+      {list.length > 0 && (
         <>
           <button onClick={() => setPlan(!plan)} aria-expanded={plan} className="mt-4 inline-flex items-center gap-1 text-xs text-neutral-500 hover:text-neutral-900">
             Share plan
@@ -792,9 +941,10 @@ function ToConnect({ r, onWait }: { r: Resolved; onWait: (a: Item, b: Item) => v
           {plan && (
             <ol className="mt-2 divide-y divide-neutral-100 rounded-xl border border-neutral-200">
               {list.map((todo, index) => (
-                <li key={todo.key} className={`flex items-center gap-3 px-4 py-2 text-sm ${todo.waiting ? 'text-neutral-500' : ''}`} title={todo.how}>
+                <li key={todo.key} className={`flex items-center gap-3 px-4 py-2 text-sm ${todo.waiting || todo.spare ? 'text-neutral-500' : ''}`} title={todo.how}>
                   <span className="w-5 shrink-0 text-right text-neutral-400 tabular-nums">{index + 1}</span>
                   {todo.text}
+                  {todo.spare && <span className="text-xs text-neutral-400">backup</span>}
                   {todo.waiting && (
                     <span className="inline-flex items-center gap-1 text-xs font-medium text-blue-700">
                       <Clock className="size-3.5" />
@@ -807,7 +957,7 @@ function ToConnect({ r, onWait }: { r: Resolved; onWait: (a: Item, b: Item) => v
           )}
         </>
       )}
-    </div>
+    </section>
   )
 }
 
@@ -824,12 +974,20 @@ interface GridGroup {
 
 // A cross is a button: tap it once the share has been sent and it becomes a clock; tap the clock to undo.
 // A table without `onWait` (reach by any route) has plain crosses: there is no single share to send.
-function Grid({ title, rows, groups, waiting, onWait }: { title: string; rows: Item[]; groups: GridGroup[]; waiting?: Set<string>; onWait?: (row: Item, column: Item) => void }) {
+function Grid({ title, rows, groups, spare, waiting, onWait }: { title: string; rows: Item[]; groups: GridGroup[]; spare?: Set<string>; waiting?: Set<string>; onWait?: (row: Item, column: Item) => void }) {
   const shown = groups.filter((group) => group.columns.length)
   // the first column of every group after the first carries the dividing line
   const columns = shown.flatMap((group, g) => group.columns.map((column, c) => ({ group, column, divide: g > 0 && c === 0 })))
   const LINE = 'border-l-2 border-l-neutral-300'
   const GONE = 'text-red-600 line-through'
+  // a name, lighter and tagged when it is a backup, with what the profile is used for beside it
+  const name = (item: Item) => (
+    <>
+      <span className={`truncate ${isDown(item) ? GONE : spare?.has(item.id) ? 'text-neutral-500' : ''}`}>{item.name}</span>
+      {spare?.has(item.id) && <span className="shrink-0 text-[10px] font-medium tracking-wide text-neutral-400 uppercase">backup</span>}
+      <RoleMarks item={item} />
+    </>
+  )
   return (
     <div className="mt-4 w-fit max-w-full overflow-x-auto rounded-xl border border-neutral-200 first:mt-0">
       <table className="table-fixed text-sm">
@@ -850,7 +1008,7 @@ function Grid({ title, rows, groups, waiting, onWait }: { title: string; rows: I
                 <th key={column.key} scope="col" className={`px-4 py-2.5 font-medium ${divide ? LINE : ''}`}>
                   <span className="flex items-center gap-1.5" title={column.name}>
                     <Icon className="size-3.5 shrink-0 text-neutral-400" />
-                    <span className={`truncate ${isDown(column) ? GONE : ''}`}>{column.name}</span>
+                    {name(column)}
                   </span>
                 </th>
               )
@@ -860,8 +1018,8 @@ function Grid({ title, rows, groups, waiting, onWait }: { title: string; rows: I
         <tbody className="divide-y divide-neutral-100">
           {rows.map((row) => (
             <tr key={row.key}>
-              <th scope="row" className={`truncate px-4 py-2 text-left font-medium ${isDown(row) ? GONE : ''}`} title={row.name}>
-                {row.name}
+              <th scope="row" className="px-4 py-2 text-left font-medium" title={row.name}>
+                <span className="flex items-center gap-1.5">{name(row)}</span>
               </th>
               {columns.map(({ group, column, divide }) => {
                 const cell = group.cell(row, column)

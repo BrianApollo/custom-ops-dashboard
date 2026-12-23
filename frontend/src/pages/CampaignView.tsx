@@ -9,6 +9,7 @@ import { LiveState } from '../components/campaign-view/LiveState'
 import { MediaUsed } from '../components/campaign-view/MediaUsed'
 import { Performance } from '../components/campaign-view/Performance'
 import { parseSnapshot, type FbState } from '../components/campaign-view/shared'
+import { isTool } from '../components/infrastructure/model'
 import { button, Select, StatusBadge, Tip } from '../components/ui'
 import { useFetch, useRecords, useWorkspace } from '../data'
 import { text, type ApiRecord } from '../lib/api'
@@ -27,7 +28,7 @@ const TABS = [
 function View({ record, reload }: { record: ApiRecord; reload: () => void }) {
   const { products } = useWorkspace()
   const profiles = useRecords('profiles', { fields: 'Profile Name,Profile ID,Hidden' })
-  const masters = useRecords('master_profile', { fields: 'Profile Record' })
+  const masters = useRecords('master_profile', { fields: 'Name,Profile Record' })
   // null until the user picks; the profile then applies to this visit only
   const [choice, setChoice] = useState<string | null>(null)
   const [tab, setTab] = useState(TABS[0].value)
@@ -49,7 +50,9 @@ function View({ record, reload }: { record: ApiRecord; reload: () => void }) {
 
   // As the page has always chosen: the Master Profile when one is set, else the profile that launched the campaign
   const settled = masters.records !== undefined || masters.error !== undefined
-  const selected = choice ?? (settled ? (masters.records?.length || !launchProfileId ? MASTER : launchProfileId) : null)
+  // rows named after a tool (RedTrack, Re:amaze) are not the Master Profile
+  const hasMaster = masters.records?.some((row) => !isTool(text(row, 'Name'))) ?? false
+  const selected = choice ?? (settled ? (hasMaster || !launchProfileId ? MASTER : launchProfileId) : null)
   const cred = selected === null ? null : selected === MASTER ? '' : selected.startsWith('bm:') ? selected : profileCred(selected)
   const fb = useFetch<FbState>(fbCampaignId && cred !== null ? withCred(`/facebook/campaigns/${fbCampaignId}`, cred) : null)
   // the business that owns the ad account, for the Ads Manager link

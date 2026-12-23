@@ -6,7 +6,7 @@ import { DetailsPanel } from '../components/infrastructure/DetailsPanel'
 import { ItemActionsProvider, type ItemActions } from '../components/infrastructure/ItemMenu'
 import { useFacebookLogin, type ConnectResult, type SystemUserConnectResult } from '../components/infrastructure/facebookLogin'
 import { Map as InfrastructureMap } from '../components/infrastructure/Map'
-import { MasterProfile } from '../components/infrastructure/MasterProfile'
+import { MasterProfile, ToolProfiles } from '../components/infrastructure/MasterProfile'
 import { buildTree, isDeadProfile, isLive, itemKey, needsCheck, KINDS, relatedKeys, useInfrastructure, type Item, type Kind } from '../components/infrastructure/model'
 import { Tree } from '../components/infrastructure/Tree'
 import { button, Tip } from '../components/ui'
@@ -358,6 +358,7 @@ function AdminInfrastructure() {
       )}
 
       {data && <MasterProfile data={data} onChanged={reload} onSelect={actions.openDetails} />}
+      {data && <ToolProfiles data={data} onChanged={reload} />}
 
       <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-2">
         <div className="relative min-w-56 flex-1 sm:max-w-sm">

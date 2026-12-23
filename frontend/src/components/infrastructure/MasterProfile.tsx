@@ -1,9 +1,9 @@
-import { Star } from 'lucide-react'
+import { MessageCircle, Route, Star } from 'lucide-react'
 import { Dialog, Label } from 'radix-ui'
 import { useState, type FormEvent } from 'react'
 import { api } from '../../lib/api'
 import { button, Select } from '../ui'
-import { itemKey, tokenState, type Data } from './model'
+import { itemKey, saveTool, tokenState, TOOLS, type Data, type Tool } from './model'
 import { Badge } from './parts'
 
 interface Props {
@@ -55,6 +55,51 @@ export function MasterProfile({ data, onChanged, onSelect }: Props) {
             onChanged()
           }}
         />
+      )}
+    </section>
+  )
+}
+
+// The profile each outside tool is logged in to Facebook as. Set by hand: the tools do not say.
+const NONE = 'none'
+const TOOL_ICON = { RedTrack: Route, 'Re:amaze': MessageCircle } as const
+const TOOL_NEEDS: Record<Tool, string> = { RedTrack: 'needs every active ad account', 'Re:amaze': 'needs every page we run on' }
+
+export function ToolProfiles({ data, onChanged }: { data: Data; onChanged: () => void }) {
+  const [error, setError] = useState<string>()
+  const options = (current?: string) => [
+    { value: NONE, label: 'Not set' },
+    ...data.profiles.filter((profile) => !profile.hidden || profile.id === current).map((profile) => ({ value: profile.id, label: profile.name })),
+  ]
+  async function change(tool: Tool, value: string) {
+    setError(undefined)
+    try {
+      await saveTool(data, tool, value === NONE ? undefined : value)
+      onChanged()
+    } catch (err) {
+      setError((err as Error).message)
+    }
+  }
+  return (
+    <section aria-label="Profiles our tools use" className="mt-3 flex flex-wrap items-center gap-x-8 gap-y-3 rounded-lg border border-neutral-200 bg-white px-4 py-3">
+      {TOOLS.map((tool) => {
+        const Icon = TOOL_ICON[tool]
+        const current = data.tools[tool]?.profileId
+        return (
+          <div key={tool} className="flex min-w-0 items-center gap-2.5">
+            <Icon className="size-4 shrink-0 text-blue-700" />
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold">{tool} profile</h2>
+              <p className="text-xs text-neutral-500">{TOOL_NEEDS[tool]}</p>
+            </div>
+            <Select label={`${tool} profile`} value={current ?? NONE} options={options(current)} onValueChange={(value) => change(tool, value)} className="w-48" />
+          </div>
+        )
+      })}
+      {error && (
+        <p role="alert" className="text-sm text-red-700">
+          {error}
+        </p>
       )}
     </section>
   )

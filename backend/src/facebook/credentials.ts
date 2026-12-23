@@ -20,7 +20,9 @@ export async function credential(cred: unknown): Promise<Credential> {
   if (cred === undefined || cred === null || cred === '') {
     const [master] = await rows(
       sql(
+        // rows named after an outside tool say which profile that tool uses; they are never the Master Profile
         `SELECT p.id, p.permanent_token AS token FROM master_profile m JOIN profiles p ON p.id = m.profile_id
+         WHERE coalesce(m.name, '') NOT IN ('RedTrack', 'Re:amaze')
          ORDER BY m.created_at, m.id LIMIT 1`,
       ),
     )

@@ -138,7 +138,9 @@ export function resolve(data: Data, slots: Slots): Resolved {
 }
 
 // Everything one asset should be connected to in this setup, and whether it is.
-// The ring on a tile is the share of these that are there.
+// The ring on a tile is the share of these that are there. Only the main rows count as targets (Jay, 2026-12-24):
+// a backup is a spare, so a missing link to one does not hold a tile back. A backup's own ring is how ready
+// it is to step in: its links to the main rows.
 export interface Link {
   target: Item
   ok: boolean
@@ -152,12 +154,32 @@ export function linksOf(r: Resolved, item: Item): Link[] {
   const link = (target: Item, ok: boolean, employee = false): Link => ({ target, ok, employee, waiting: !ok && r.waiting.has(pairKey(item.id, target.id)) })
   const up = (items: Item[]) => items.filter((other) => !isDown(other))
   if (item.kind === 'profile') {
-    return [...up(r.allBms).map((bm) => link(bm, inBm(item, bm), inBm(item, bm) && roleIn(item, bm) === 'employee')), ...r.pages.map((page) => link(page, profileHasPage(item, page)))]
+    return [...up(r.bms).map((bm) => link(bm, inBm(item, bm), inBm(item, bm) && roleIn(item, bm) === 'employee')), ...r.pages.map((page) => link(page, profileHasPage(item, page)))]
   }
   if (item.kind === 'bm') {
-    return [...up(r.allProfiles).map((profile) => link(profile, inBm(profile, item))), ...up(r.allAccounts).map((account) => link(account, bmHasAccount(item, account)))]
+    return [...up(r.profiles).map((profile) => link(profile, inBm(profile, item))), ...up(r.adAccounts).map((account) => link(account, bmHasAccount(item, account)))]
   }
-  return [...up(r.allBms).map((bm) => link(bm, bmHasAccount(bm, item))), ...r.pixels.map((pixel) => link(pixel, accountHasPixel(item, pixel)))]
+  return [...up(r.bms).map((bm) => link(bm, bmHasAccount(bm, item))), ...r.pixels.map((pixel) => link(pixel, accountHasPixel(item, pixel)))]
+}
+
+// The three levels of a setup, main rows only, each as have / need:
+// 1 Reach: every profile can get to every ad account, whatever the route.
+// 2 Profiles: every profile is in every business (and has the pages).
+// 3 Ad accounts: every business holds every ad account (and each account has the pixels).
+export interface Level {
+  have: number
+  need: number
+  waiting: number
+}
+export function levels(r: Resolved): [Level, Level, Level] {
+  const profiles = r.profiles.filter((item) => !isDown(item))
+  const accounts = r.adAccounts.filter((item) => !isDown(item))
+  const reach = profiles.flatMap((profile) => accounts.map((account) => reaches(profile, account)))
+  const sum = (items: Item[]): Level => {
+    const links = items.flatMap((item) => linksOf(r, item))
+    return { have: links.filter((link) => link.ok).length, need: links.length, waiting: links.filter((link) => link.waiting).length }
+  }
+  return [{ have: reach.filter(Boolean).length, need: reach.length, waiting: 0 }, sum(profiles), sum(accounts)]
 }
 
 // The whole setup as one ring: every connection it needs, plus one for each needed slot still empty.
@@ -165,8 +187,8 @@ export function progress(r: Resolved): { have: number; need: number } {
   let have = 0
   let need = 0
   for (const kind of Object.keys(ROWS) as RowKind[]) need += Math.max(0, SLOT_PLAN[kind].need - r[ROWS[kind].main].filter((item) => !isDown(item)).length)
-  // counted from the profiles and the ad accounts, so each pair is counted once
-  for (const item of [...r.allProfiles, ...r.allAccounts]) {
+  // counted from the profiles and the ad accounts, so each pair is counted once; backups are not part of it
+  for (const item of [...r.profiles, ...r.adAccounts]) {
     if (isDown(item)) continue
     for (const link of linksOf(r, item)) {
       need += 1
@@ -205,6 +227,10 @@ export interface Todo {
   // the two records a missing link is between, and whether its share has been sent
   pair?: string
   waiting?: boolean
+  // which level's table it belongs to: 2 = profiles into businesses, 3 = ad accounts into businesses
+  level: 2 | 3
+  // one side is a backup: worth doing, but after everything for the main rows
+  spare?: boolean
 }
 
 export function todos(r: Resolved): Todo[] {
@@ -213,9 +239,13 @@ export function todos(r: Resolved): Todo[] {
   const profiles = r.allProfiles.filter((item) => !isDown(item))
   const bms = r.allBms.filter((item) => !isDown(item))
   const accounts = r.allAccounts.filter((item) => !isDown(item))
-  const missing = (a: Item, b: Item, todo: Omit<Todo, 'pair' | 'waiting'>) => {
+  const main = new Set([...r.profiles, ...r.bms, ...r.adAccounts].map((item) => item.id))
+  const missing = (a: Item, b: Item, todo: Omit<Todo, 'pair' | 'waiting' | 'spare'>) => {
+    // pages and pixels are not in a row, so only the asset's side decides; two backups owe each other nothing
+    const spares = [a, b].filter((item) => item.kind in ROWS && !main.has(item.id)).length
+    if (spares === 2) return
     const pair = pairKey(a.id, b.id)
-    list.push({ ...todo, pair, waiting: r.waiting.has(pair) })
+    list.push({ ...todo, pair, waiting: r.waiting.has(pair), spare: spares === 1 })
   }
   for (const account of accounts) {
     const ways = waysIn(r, account)
@@ -227,6 +257,7 @@ export function todos(r: Resolved): Todo[] {
         text: `Share ad account ${account.name} with ${bm.name}`,
         how: 'In Business Settings of the business that owns the ad account: Partners, share the ad account.',
         weight: ways.bms === 0 ? 40 : ways.bms === 1 ? 30 : 10,
+        level: 3,
       })
     }
     for (const pixel of r.pixels) {
@@ -236,6 +267,7 @@ export function todos(r: Resolved): Todo[] {
         text: `Connect pixel ${pixel.name} to ad account ${account.name}`,
         how: "In the pixel owner's Business Settings: Data Sources, add the ad account to the pixel.",
         weight: 20,
+        level: 3,
       })
     }
   }
@@ -248,6 +280,7 @@ export function todos(r: Resolved): Todo[] {
           text: `Add ${profile.name} to ${bm.name}`,
           how: 'An admin of that business invites the profile; the profile accepts inside its AdsPower browser.',
           weight: 15 + unlocked,
+          level: 2,
         })
       } else if (roleIn(profile, bm) === 'employee') {
         list.push({
@@ -255,6 +288,7 @@ export function todos(r: Resolved): Todo[] {
           text: `Make ${profile.name} an admin of ${bm.name}`,
           how: 'It is an employee there today. An admin of that business changes the role under People.',
           weight: 5,
+          level: 2,
         })
       }
     }
@@ -265,9 +299,11 @@ export function todos(r: Resolved): Todo[] {
         text: `Give ${profile.name} access to page ${page.name}`,
         how: 'In the Business Settings that hold the page: Pages, add the person.',
         weight: 8,
+        level: 2,
       })
     }
   }
-  // what has been sent already goes to the end
-  return list.sort((a, b) => Number(a.waiting ?? false) - Number(b.waiting ?? false) || b.weight - a.weight || a.text.localeCompare(b.text))
+  // the main rows first, then what is for a backup; what has been sent already goes to the end
+  const rank = (todo: Todo) => (todo.waiting ? 2 : todo.spare ? 1 : 0)
+  return list.sort((a, b) => rank(a) - rank(b) || b.weight - a.weight || a.text.localeCompare(b.text))
 }
