@@ -1,4 +1,4 @@
-import { ArrowLeftRight, ArrowRight, BadgeCheck, Check, CheckCheck, ChevronDown, ClipboardPaste, Copy, FilePlus2, Handshake, Link2, Plus, RefreshCcw, ShieldCheck, Trash2, User, X } from 'lucide-react'
+import { ArrowLeftRight, ArrowRight, BadgeCheck, Check, CheckCheck, ChevronDown, ClipboardPaste, Copy, FilePlus2, Handshake, Lightbulb, Link2, Plus, RefreshCcw, ShieldCheck, Star, Trash2, User, UserPlus, X } from 'lucide-react'
 import { Popover } from 'radix-ui'
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useAuth } from '../auth'
@@ -19,6 +19,8 @@ import {
   resolve,
   roleIn,
   ROWS,
+  inviteHelp,
+  reachOptions,
   shareHelp,
   SLOT_KEYS,
   SLOT_PLAN,
@@ -28,6 +30,7 @@ import {
   type Level,
   type Resolved,
   type RowKind,
+  type ReachOption,
   type ShareHelp,
   type ShareWay,
   type SlotKey,
@@ -806,36 +809,53 @@ function Row({ kind, r, items, backups, options, markOf, onPick, onAdd }: RowPro
   )
 }
 
-// The pages or pixels the whole setup is checked against: one chip, opened to change them
-function Needed({ kind, items, options, onAdd, onRemove }: { kind: Kind; items: Item[]; options: Option[]; onAdd: (id: string) => void; onRemove: (id: string) => void }) {
+// The pages or pixels the whole setup is checked against: one pill each, in the kind's own colour (the same
+// orange and pink as the Infrastructure map), opened to change them
+const NEEDED = {
+  page: { dot: 'bg-orange-500', edge: 'hover:border-orange-400', title: 'Pages every profile needs', add: 'Add pages' },
+  pixel: { dot: 'bg-pink-500', edge: 'hover:border-pink-400', title: 'Pixels every ad account needs', add: 'Add pixels' },
+} as const
+
+function Needed({ kind, items, options, onAdd, onRemove }: { kind: 'page' | 'pixel'; items: Item[]; options: Option[]; onAdd: (id: string) => void; onRemove: (id: string) => void }) {
   const Icon = KINDS[kind].icon
-  const plural = KINDS[kind].plural
+  const look = NEEDED[kind]
+  const badge = (
+    <span className={`inline-flex size-6 shrink-0 items-center justify-center rounded-full text-white ${look.dot}`}>
+      <Icon className="size-3.5" strokeWidth={2.5} />
+    </span>
+  )
   return (
     <Popover.Root>
-      <Popover.Trigger className="inline-flex max-w-52 items-center gap-1.5 rounded-full border border-neutral-300 px-3 py-1 text-xs text-neutral-600 hover:border-neutral-400 focus-visible:outline-2 focus-visible:outline-blue-700">
-        <Icon className="size-3.5 shrink-0" />
-        <span className="truncate">{items.length ? items.map((item) => item.name).join(' · ') : `${plural} needed`}</span>
+      <Popover.Trigger
+        aria-label={look.title}
+        className={`inline-flex h-9 max-w-64 items-center gap-2 rounded-full border-[1.5px] bg-white pr-2.5 pl-1.5 text-sm focus-visible:outline-2 focus-visible:outline-blue-700 ${
+          items.length ? 'border-neutral-300' : 'border-dashed border-neutral-300'
+        } ${look.edge}`}
+      >
+        {badge}
+        {items.length ? <span className="truncate font-medium">{items[0].name}</span> : <span className="text-neutral-500">{look.add}</span>}
+        {items.length > 1 && <span className="shrink-0 rounded-full border border-neutral-300 px-1.5 text-xs font-semibold text-neutral-600 tabular-nums">+{items.length - 1}</span>}
+        <ChevronDown className="size-3.5 shrink-0 text-neutral-400" />
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content align="start" sideOffset={6} className="z-50 w-72 rounded-lg border border-neutral-200 bg-white p-3 shadow-lg">
-          <p className="text-xs font-semibold text-neutral-700">{kind === 'page' ? 'Pages every profile needs' : 'Pixels every ad account needs'}</p>
-          <ul className="mt-2 space-y-1">
+        <Popover.Content align="start" sideOffset={6} className="z-50 w-80 rounded-2xl border border-neutral-200 bg-white p-3.5 shadow-lg">
+          <p className="flex items-center gap-2 text-sm font-semibold">
+            {badge}
+            {look.title}
+          </p>
+          <ul className="mt-2.5 space-y-1">
             {items.map((item) => (
-              <li key={item.id} className="flex items-center gap-2 text-sm">
-                <span className="min-w-0 flex-1 truncate" title={item.name}>
+              <li key={item.id} className="flex items-center gap-2 rounded-lg border border-neutral-200 py-1 pr-1 pl-2.5 text-sm">
+                <span className="min-w-0 flex-1 truncate font-medium" title={item.name}>
                   {item.name}
                 </span>
-                <button
-                  onClick={() => onRemove(item.id)}
-                  aria-label={`Remove ${item.name}`}
-                  className="inline-flex size-6 items-center justify-center rounded text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900"
-                >
+                <button onClick={() => onRemove(item.id)} aria-label={`Remove ${item.name}`} className="inline-flex size-6 items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900">
                   <X className="size-3.5" />
                 </button>
               </li>
             ))}
           </ul>
-          <Combobox value="" options={options} placeholder="Add" noun={plural.toLowerCase()} onValueChange={(id) => id && onAdd(id)} className="mt-2 w-full" />
+          <Combobox value="" options={options} placeholder={items.length ? 'Add another' : look.add} noun={KINDS[kind].plural.toLowerCase()} onValueChange={(id) => id && onAdd(id)} className="mt-2 w-full" />
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
@@ -981,6 +1001,8 @@ function LevelTable({ r, data, n, level, onChanged }: { r: Resolved; data: Data;
   const [plan, setPlan] = useState(false)
   // the share whose link was copied last: its steps stay on screen until closed
   const [help, setHelp] = useState<ShareHelp>()
+  // level 1: the cross whose options are open, and which of them is being followed
+  const [reach, setReach] = useState<{ profile: Item; account: Item; list: ReachOption[]; pick: number }>()
   const [copied, setCopied] = useState('')
   async function copy(value: string) {
     try {
@@ -990,6 +1012,11 @@ function LevelTable({ r, data, n, level, onChanged }: { r: Resolved; data: Data;
       // a browser that will not let the page copy: the text is on screen to copy by hand
       setCopied('')
     }
+  }
+  const share = (next: ShareHelp) => {
+    setHelp(next)
+    // option 1's link is on the clipboard straight away; the other tab copies its own
+    void copy(next.ways[0].link)
   }
   const list = todos(r).filter((todo) => todo.level === n)
   const spare = new Set([...r.backupProfiles, ...r.backupBms, ...r.backupAdAccounts].map((item) => item.id))
@@ -1003,80 +1030,92 @@ function LevelTable({ r, data, n, level, onChanged }: { r: Resolved; data: Data;
           {level.have}/{level.need}
         </span>
       </h2>
-      {n === 1 && (
-        <Grid
-          title="Ad accounts – Profiles"
-          spare={spare}
-          rows={r.allAccounts}
-          groups={[
-            {
-              kind: 'profile',
-              columns: r.allProfiles,
-              cell: (account, profile) => ({ ok: reaches(profile, account) }),
-            },
-          ]}
-        />
-      )}
-      {n === 2 && (
-        <Grid
-          title="Profiles – BMs"
-          spare={spare}
-          rows={r.allProfiles}
-          groups={[
-            {
-              kind: 'bm',
-              columns: r.allBms,
-              cell: (profile, bm) => {
-                if (!inBm(profile, bm)) return { ok: false }
-                const role = roleIn(profile, bm)
-                return role === 'admin' ? { ok: true, label: 'Admin' } : role === 'employee' ? { ok: true, label: 'Employee', tone: 'amber' as Tone } : { ok: true }
+      {/* the box takes the width of the table under it (never narrower than its five steps need) */}
+      <div className="w-fit max-w-full min-w-[min(46rem,100%)]">
+        {n === 1 && reach && (
+          <ShareBox
+            key={`${reach.list[reach.pick].help.item.id}${reach.list[reach.pick].help.bm.id}`}
+            help={reach.list[reach.pick].help}
+            copied={copied}
+            onCopy={copy}
+            onClose={() => setReach(undefined)}
+            onChanged={onChanged}
+            lead={
+              <ReachOptions
+                profile={reach.profile}
+                account={reach.account}
+                list={reach.list}
+                pick={reach.pick}
+                onPick={(pick) => {
+                  setReach({ ...reach, pick })
+                  void copy(reach.list[pick].help.ways[0].link)
+                }}
+              />
+            }
+          />
+        )}
+        {n !== 1 && help && <ShareBox key={`${help.item.id}${help.bm.id}`} help={help} copied={copied} onCopy={copy} onClose={() => setHelp(undefined)} onChanged={onChanged} />}
+        {n === 1 && (
+          <Grid
+            title="Ad accounts – Profiles"
+            spare={spare}
+            rows={r.allAccounts}
+            onOptions={(account, profile) => {
+              const list = reachOptions(data, r, profile, account)
+              if (!list.length) return
+              setReach({ profile, account, list, pick: 0 })
+              // the suggested way's link is on the clipboard straight away
+              void copy(list[0].help.ways[0].link)
+            }}
+            groups={[
+              {
+                kind: 'profile',
+                columns: r.allProfiles,
+                // a cross with a way out offers its options; dead assets get none
+                cell: (account, profile) => (reaches(profile, account) ? { ok: true } : { ok: false, options: !isDown(account) && !isDown(profile) && reachOptions(data, r, profile, account).length > 0 }),
               },
-            },
-            {
-              kind: 'page',
-              columns: r.pages,
-              cell: (profile, page) => ({ ok: profileHasPage(profile, page) }),
-            },
-          ]}
-        />
-      )}
-      {n === 3 && (
-        // the box takes the width of the table under it (never narrower than two cards need)
-        <div className="w-fit max-w-full min-w-[min(46rem,100%)]">
-          {help && <ShareBox help={help} copied={copied} onCopy={copy} onClose={() => setHelp(undefined)} onChanged={onChanged} />}
+            ]}
+          />
+        )}
+        {n === 2 && (
+          <Grid
+            title="Profiles – BMs"
+            spare={spare}
+            rows={r.allProfiles}
+            onShare={share}
+            groups={[
+              {
+                kind: 'bm',
+                columns: r.allBms,
+                cell: (profile, bm) => {
+                  // not in the business yet: the cross comes with the link and steps to invite it by hand
+                  if (!inBm(profile, bm)) return { ok: false, share: isDown(profile) || isDown(bm) ? undefined : inviteHelp(data, r, profile, bm) }
+                  const role = roleIn(profile, bm)
+                  return role === 'admin' ? { ok: true, label: 'Admin' } : role === 'employee' ? { ok: true, label: 'Employee', tone: 'amber' as Tone } : { ok: true }
+                },
+              },
+              { kind: 'page', columns: r.pages, cell: (profile, page) => ({ ok: profileHasPage(profile, page) }) },
+            ]}
+          />
+        )}
+        {n === 3 && (
           <Grid
             title="Ad accounts – BMs"
             spare={spare}
             rows={r.allAccounts}
-            onShare={(share) => {
-              setHelp(share)
-              // option 1's link is on the clipboard straight away; the other card has its own button
-              void copy(share.ways[0].link)
-            }}
+            onShare={share}
             groups={[
               {
                 kind: 'bm',
                 columns: r.allBms,
                 // a missing share comes with the link and steps to do it by hand; dead assets get none
-                cell: (account, bm) =>
-                  bmHasAccount(bm, account)
-                    ? { ok: true }
-                    : {
-                        ok: false,
-                        share: isDown(account) || isDown(bm) ? undefined : shareHelp(data, r, account, bm),
-                      },
+                cell: (account, bm) => (bmHasAccount(bm, account) ? { ok: true } : { ok: false, share: isDown(account) || isDown(bm) ? undefined : shareHelp(data, r, account, bm) }),
               },
-              {
-                kind: 'pixel',
-                columns: r.pixels,
-                cell: (account, pixel) => ({
-                  ok: accountHasPixel(account, pixel),
-                }),
-              },
+              { kind: 'pixel', columns: r.pixels, cell: (account, pixel) => ({ ok: accountHasPixel(account, pixel) }) },
             ]}
           />
-        </div>
-      )}
+        )}
+      </div>
       {list.length > 0 && (
         <>
           <button onClick={() => setPlan(!plan)} aria-expanded={plan} className="mt-4 inline-flex items-center gap-1 text-xs text-neutral-500 hover:text-neutral-900">
@@ -1106,6 +1145,8 @@ interface Cell {
   tone?: Tone
   // a missing share that staff can do by hand: the cross then offers its link
   share?: ShareHelp
+  // a reach cross with more than one way out: the cross then offers the options
+  options?: boolean
 }
 
 // The two ways wear their own colour, so staff can tell at a glance which one they are following
@@ -1113,6 +1154,7 @@ const WAY = {
   // Send is blue and Request violet (Jay, 2026-12-24)
   send: { title: 'Send it', ink: 'text-blue-700', dot: 'bg-blue-600', edge: 'border-blue-600', button: 'bg-blue-700 hover:bg-blue-800' },
   request: { title: 'Request it', ink: 'text-violet-700', dot: 'bg-violet-600', edge: 'border-violet-600', button: 'bg-violet-700 hover:bg-violet-800' },
+  invite: { title: 'Invite', ink: 'text-blue-700', dot: 'bg-blue-600', edge: 'border-blue-600', button: 'bg-blue-700 hover:bg-blue-800' },
 } as const
 
 interface ShareCheck {
@@ -1123,23 +1165,27 @@ interface ShareCheck {
 // What opens when "Copy link" beside a cross is pressed: how to get this ad account into this business by hand.
 // One way at a time, chosen with the tabs at the top right (Jay's pick, 2026-12-24), its steps as small tiles
 // across the width, and a button that asks Facebook about this one share (no whole sync).
-function ShareBox({ help, copied, onCopy, onClose, onChanged }: { help: ShareHelp; copied: string; onCopy: (value: string) => void; onClose: () => void; onChanged: () => void }) {
+function ShareBox({ help, copied, onCopy, onClose, onChanged, lead }: { help: ShareHelp; copied: string; onCopy: (value: string) => void; onClose: () => void; onChanged: () => void; lead?: ReactNode }) {
   const { expire } = useAuth()
   const [checking, setChecking] = useState(false)
   const [result, setResult] = useState<ShareCheck>()
   const [kind, setKind] = useState<ShareWay['kind']>()
   const chosen = help.ways.find((way) => way.kind === kind) ?? help.ways[0]
-  const AccountIcon = KINDS.adAccount.icon
+  const ItemIcon = KINDS[help.item.kind].icon
   const BmIcon = KINDS.bm.icon
   // a new share starts with no answer
-  useEffect(() => setResult(undefined), [help.account.id, help.bm.id])
+  useEffect(() => setResult(undefined), [help.item.id, help.bm.id])
 
   async function check() {
     setChecking(true)
     try {
       // who might be able to see the account: everyone the steps name (the owner of a personal account is only known here)
       const profileIds = [...new Set([...(help.ownerProfile ? [help.ownerProfile.id] : []), ...help.ways.flatMap((way) => [...way.openAs, ...(way.accept?.openAs ?? [])]).map((profile) => profile.id)])]
-      const answer = await api<ShareCheck>('/facebook/shares/check', { method: 'POST', body: { adAccountId: help.account.id, bmId: help.bm.id, profileIds } })
+      // one look at Facebook: is the profile in the business, or does the business have the ad account
+      const answer =
+        help.item.kind === 'profile'
+          ? await api<ShareCheck>('/facebook/members/check', { method: 'POST', body: { profileId: help.item.id, bmId: help.bm.id } })
+          : await api<ShareCheck>('/facebook/shares/check', { method: 'POST', body: { adAccountId: help.item.id, bmId: help.bm.id, profileIds } })
       setResult(answer)
       // connected: the server has written the link, so the cross becomes a tick on reload
       if (answer.state === 'connected') onChanged()
@@ -1158,22 +1204,22 @@ function ShareBox({ help, copied, onCopy, onClose, onChanged }: { help: ShareHel
   }
   return (
     <div role="status" className="mb-3 w-0 min-w-full rounded-2xl border-[1.5px] border-neutral-300 bg-white p-4 text-sm shadow-sm">
+      {lead}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 lg:flex-nowrap">
         <p className="flex min-w-0 items-center gap-2 text-base font-semibold">
-          <AccountIcon className="size-4 shrink-0 text-neutral-500" />
-          <span className="truncate">{help.account.name}</span>
+          <ItemIcon className="size-4 shrink-0 text-neutral-500" />
+          <span className="truncate">{help.item.name}</span>
           <ArrowRight className="size-4 shrink-0 text-neutral-400" />
           <BmIcon className="size-4 shrink-0 text-neutral-500" />
           <span className="truncate">{help.bm.name}</span>
         </p>
-        {/* who holds the account decides where a request is accepted */}
-        {help.ownerBm ? (
-          <span data-owner="bm" className="shrink-0 rounded-full border border-neutral-300 px-2.5 py-0.5 text-xs font-medium whitespace-nowrap text-neutral-600">
-            Owned by the BM {help.ownerBm.name}
-          </span>
-        ) : (
-          <span data-owner="personal" className="shrink-0 rounded-full border border-amber-400 px-2.5 py-0.5 text-xs font-medium whitespace-nowrap text-amber-700">
-            Personal ad account
+        {/* one short fact that changes what to do (who holds the account decides where a request is accepted) */}
+        {help.note && (
+          <span
+            data-owner={help.note.tone === 'amber' ? 'personal' : 'bm'}
+            className={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-medium whitespace-nowrap ${help.note.tone === 'amber' ? 'border-amber-400 text-amber-700' : 'border-neutral-300 text-neutral-600'}`}
+          >
+            {help.note.text}
           </span>
         )}
         <span className="flex-1" />
@@ -1225,6 +1271,50 @@ function ShareBox({ help, copied, onCopy, onClose, onChanged }: { help: ShareHel
             {result.state === 'unknown' && result.detail ? `: ${result.detail}` : ''}
           </span>
         )}
+      </div>
+    </div>
+  )
+}
+
+// Level 1 only: the ways out for a profile that cannot reach an ad account, the suggested one first. Picking one
+// shows its steps underneath (the same box as the other levels).
+function ReachOptions({ profile, account, list, pick, onPick }: { profile: Item; account: Item; list: ReachOption[]; pick: number; onPick: (pick: number) => void }) {
+  return (
+    <div className="mb-4 border-b border-neutral-200 pb-4">
+      <p className="flex flex-wrap items-center gap-x-1.5 text-sm">
+        <Lightbulb className="size-4 text-amber-500" />
+        <b className="font-semibold">{profile.name}</b> cannot reach <b className="font-semibold">{account.name}</b>
+        <span className="text-neutral-500">· {list.length === 1 ? 'one way to fix it' : `${list.length} ways to fix it`}</span>
+      </p>
+      <div role="radiogroup" aria-label="Ways to fix it" className="mt-2.5 grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(15rem,1fr))]">
+        {list.map((option, index) => (
+          <button
+            key={option.text}
+            role="radio"
+            aria-checked={index === pick}
+            data-option={option.kind}
+            onClick={() => onPick(index)}
+            className={`rounded-xl border-[1.5px] px-3 py-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
+              index === pick ? 'border-blue-700 ring-2 ring-blue-700/20' : 'border-neutral-200 hover:border-neutral-400'
+            }`}
+          >
+            <span className="flex items-center gap-1.5 text-[11px] font-bold tracking-wide uppercase">
+              {index === 0 ? (
+                <span className="inline-flex items-center gap-1 text-emerald-700">
+                  <Star className="size-3 fill-current" />
+                  Suggested
+                </span>
+              ) : (
+                <span className="text-neutral-400">Option {index + 1}</span>
+              )}
+            </span>
+            <span className="mt-0.5 block font-semibold">{option.text}</span>
+            <span className="mt-0.5 block text-xs text-neutral-500">
+              clears {option.fixes} {option.fixes === 1 ? 'cross' : 'crosses'}
+              {option.ours ? '' : ' · a BM outside this setup'}
+            </span>
+          </button>
+        ))}
       </div>
     </div>
   )
@@ -1283,7 +1373,20 @@ function ShareSteps({ way, help, copied, onCopy }: { way: ShareWay; help: ShareH
         </>
       ),
     },
-    way.kind === 'request'
+    way.kind === 'invite'
+      ? {
+          art: mark(UserPlus),
+          title: 'Invite people',
+          body: way.paste ? (
+            <>
+              <span className="block text-xs text-neutral-500">and paste this profile’s email</span>
+              <CopyId value={way.paste} copied={copied} onCopy={onCopy} />
+            </>
+          ) : (
+            <span className="block text-xs font-semibold text-amber-700">type the profile’s email (none is stored for it)</span>
+          ),
+        }
+      : way.kind === 'request'
       ? {
           art: mark(FilePlus2),
           title: 'Add, then Request access',
@@ -1304,7 +1407,9 @@ function ShareSteps({ way, help, copied, onCopy }: { way: ShareWay; help: ShareH
             </>
           ),
         },
-    way.kind === 'request'
+    way.kind === 'invite'
+      ? { art: mark(ShieldCheck), title: 'Full control, then send', body: <span className="block text-xs text-neutral-500">the invite goes to that email</span> }
+      : way.kind === 'request'
       ? { art: mark(ShieldCheck), title: 'Full control, then send', body: <span className="block text-xs text-neutral-500">the owner now has to accept</span> }
       : { art: mark(ShieldCheck), title: 'Full control, then confirm', body: <span className="block text-xs text-neutral-500">that is the last click</span> },
   ]
@@ -1332,7 +1437,7 @@ function ShareSteps({ way, help, copied, onCopy }: { way: ShareWay; help: ShareH
       title: 'Accept it as',
       body: (
         <>
-          {people(way.accept.openAs, way.accept.at ? `an admin of ${way.accept.at.name}` : 'the profile that owns the account', way.accept.at ? `in ${way.accept.at.name}’s requests` : 'in the ad account’s settings')}
+          {people(way.accept.openAs, way.accept.who, way.accept.where)}
           {way.accept.link && <span className="mt-1 block">{small(way.accept.link, 'Copy accept link', 'Accept link copied')}</span>}
         </>
       ),
@@ -1381,7 +1486,21 @@ interface GridGroup {
 
 // Ticks and crosses. Nothing here pretends to send a share (Jay, 2026-12-24: "only things that work"): a cross
 // that carries `share` has one real button beside it, which copies the link to the right Facebook screen.
-function Grid({ title, rows, groups, spare, onShare }: { title: string; rows: Item[]; groups: GridGroup[]; spare?: Set<string>; onShare?: (share: ShareHelp) => void }) {
+function Grid({
+  title,
+  rows,
+  groups,
+  spare,
+  onShare,
+  onOptions,
+}: {
+  title: string
+  rows: Item[]
+  groups: GridGroup[]
+  spare?: Set<string>
+  onShare?: (share: ShareHelp) => void
+  onOptions?: (row: Item, column: Item) => void
+}) {
   const shown = groups.filter((group) => group.columns.length)
   // the first column of every group after the first carries the dividing line
   const columns = shown.flatMap((group, g) =>
@@ -1458,6 +1577,16 @@ function Grid({ title, rows, groups, spare, onShare }: { title: string; rows: It
                           >
                             <Link2 className="size-3.5" />
                             Copy link
+                          </button>
+                        )}
+                        {cell.options && onOptions && (
+                          <button
+                            onClick={() => onOptions(row, column)}
+                            aria-label={`Options for ${column.name} to reach ${row.name}`}
+                            className="inline-flex items-center gap-1 rounded-full border border-neutral-300 px-2 py-0.5 text-xs font-medium text-neutral-600 hover:border-blue-600 hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+                          >
+                            <Lightbulb className="size-3.5" />
+                            Options
                           </button>
                         )}
                       </span>

@@ -312,37 +312,39 @@ export function todos(r: Resolved): Todo[] {
   return list.sort((a, b) => Number(a.spare ?? false) - Number(b.spare ?? false) || b.weight - a.weight || a.text.localeCompare(b.text))
 }
 
-// Sharing an ad account to a business cannot be sent from our app (Facebook refuses it), so the page hands the
-// staff everything they need to do it by hand in a few clicks (Jay, 2026-12-24): a link that opens the right
-// screen of Business Settings, which business it is sent from, which profile to open in AdsPower, the id to
-// paste there, and where it is accepted.
-// Two ways, always both, and staff choose (Jay, 2026-12-24):
+// Things our app is not allowed to send to Facebook (an ad account into a business, a profile into a business)
+// are done by hand in AdsPower. The page hands the staff everything they need (Jay, 2026-12-24): a link that
+// opens the right screen, which business it is sent from, which profile to open, what to paste there, and
+// where it is accepted. One `ShareHelp` per missing link, with one or two ways to do it.
+//
+// Ad account into a business:
+// `send`: whoever holds the account hands it over, with nothing to accept. Option 1 when a business owns it.
 // `request`: the business that wants the account asks for it; then the account's owner accepts.
-// `send`: whoever holds the account hands it over, with nothing to accept: the owning business, or for a
-//         personal ad account the profile that owns it.
+// Profile into a business:
+// `invite`: an admin of the business invites the profile by its email; the profile accepts from that email.
 export interface ShareWay {
-  kind: 'request' | 'send'
+  kind: 'request' | 'send' | 'invite'
   // where it is sent from, in words (a business, or the profile that owns a personal account), and which of our
   // profiles can do it (any one of them); `personal` = sent from a profile's own ad account settings
   fromName: string
   personal?: boolean
   openAs: Item[]
   link: string
-  // what to paste on Facebook's screen
+  // what to paste on Facebook's screen ('' when we do not hold it, e.g. a profile with no email stored)
   paste: string
-  // a request has to be accepted: in which business (none for a personal account), by whom, and where
-  accept?: { at?: Item; openAs: Item[]; link?: string }
+  // it has to be accepted: by whom (`who` in words when we cannot name a profile), where in words, and a link
+  accept?: { openAs: Item[]; who: string; where: string; link?: string }
   // Sending needs no acceptance, but Facebook sometimes asks a second admin of the OWNING business to approve
   // it (its docs: `requires_admin_approval`); this is where that admin does so
   review?: string
 }
 export interface ShareHelp {
-  account: Item
+  // what is being connected to `bm`: an ad account, or a profile
+  item: Item
   bm: Item
-  // Who holds the account decides where a request is accepted, so the box says it up front:
-  // a business (accepted in that business's requests) or, for a personal account, a profile (accepted on the
-  // ad account itself). `ownerProfile` is a guess from the account's name; it may be missing.
-  ownerBm?: Item
+  // one short fact for the top of the box (who holds the account decides where a request is accepted)
+  note?: { tone: 'plain' | 'amber'; text: string }
+  // the profile that owns a personal ad account, guessed from the account's name; it may be missing
   ownerProfile?: Item
   ways: ShareWay[]
 }
@@ -352,77 +354,132 @@ const SETTINGS = 'https://business.facebook.com/latest/settings'
 // it is not offered. Set this to true once someone has done it that way (the steps are already written).
 const SEND_FROM_PERSONAL = false
 
+// working profiles that are admin of a business (or in it with the role not read yet), the setup's own first
+function adminsOf(data: Data, r: Resolved, business: Item) {
+  const inSetup = new Set(r.allProfiles.map((profile) => profile.id))
+  return data.profiles
+    .filter((profile) => !profile.hidden && !isDeadProfile(profile) && inBm(profile, business) && roleIn(profile, business) !== 'employee')
+    .sort((a, b) => Number(inSetup.has(b.id)) - Number(inSetup.has(a.id)) || Number(roleIn(b, business) === 'admin') - Number(roleIn(a, business) === 'admin') || a.name.localeCompare(b.name))
+}
+
 export function shareHelp(data: Data, r: Resolved, account: Item, bm: Item): ShareHelp | undefined {
   if (!account.fbId || !bm.fbId) return undefined
-  const inSetup = new Set(r.allProfiles.map((profile) => profile.id))
-  // working profiles that are admin of a business (or in it with the role not read yet), the setup's own first
-  const adminsOf = (business: Item) =>
-    data.profiles
-      .filter((profile) => !profile.hidden && !isDeadProfile(profile) && inBm(profile, business) && roleIn(profile, business) !== 'employee')
-      .sort((a, b) => Number(inSetup.has(b.id)) - Number(inSetup.has(a.id)) || Number(roleIn(b, business) === 'admin') - Number(roleIn(a, business) === 'admin') || a.name.localeCompare(b.name))
   const owner = ownerOf(data, account)
-  const ownerAdmins = owner?.fbId ? adminsOf(owner) : []
+  const ownerAdmins = owner?.fbId ? adminsOf(data, r, owner) : []
   const plain = (name: string) =>
     name
       .toLowerCase()
       .replace(/[^a-z0-9 ]/g, '')
       .trim()
+  // the owner of a personal account is not stored, so it is the profile the account is named after, when there is one
   const personalOwner = owner ? undefined : data.profiles.find((profile) => plain(profile.name).length > 3 && plain(account.name).includes(plain(profile.name)))
   const accountSettings = `https://adsmanager.facebook.com/adsmanager/manage/ad_account_settings/ad_account_setup?act=${account.fbId}`
   // what follows # is not sent to Facebook: it only keeps the id to paste in sight, in the address bar
-  const ways: ShareWay[] = [
-    {
-      kind: 'request',
-      fromName: bm.name,
-      openAs: adminsOf(bm),
-      link: `${SETTINGS}/ad_accounts?business_id=${bm.fbId}#request-${account.fbId}`,
-      paste: account.fbId,
-      accept: owner?.fbId
-        ? {
-            at: owner,
-            openAs: ownerAdmins,
-            link: `${SETTINGS}/requests?business_id=${owner.fbId}`,
-          }
-        : // A personal ad account has no business: the request waits on the account itself and the profile that
-          // owns it accepts (seen 2026-12-24: Caden Dugue's account showed KF BM 01 as CLIENT_RESPONSE_PENDING).
-          // The owner is not stored, so it is the profile the account is named after, when there is one.
-          {
-            openAs: personalOwner ? [personalOwner] : [],
-            link: accountSettings,
-          },
-    },
-  ]
-  ways.push(
-    owner?.fbId
-      ? {
-          kind: 'send',
-          fromName: owner.name,
-          // may be empty: the steps then say that none of our profiles is an admin of the owner
-          openAs: ownerAdmins,
-          link: `${SETTINGS}/ad_accounts?business_id=${owner.fbId}&selected_asset_id=${account.fbId}&selected_asset_type=ad-account#share-to-${bm.fbId}`,
-          paste: bm.fbId,
-          review: `https://business.facebook.com/settings/requests/admin_reviews?business_id=${owner.fbId}`,
-        }
-      : {
-          kind: 'send',
-          personal: true,
-          // short, so the tab stays on one line
-          fromName: personalOwner ? personalOwner.name : 'its owner',
-          openAs: personalOwner ? [personalOwner] : [],
-          link: `${accountSettings}#share-to-${bm.fbId}`,
-          paste: bm.fbId,
-        },
-  )
+  const request: ShareWay = {
+    kind: 'request',
+    fromName: bm.name,
+    openAs: adminsOf(data, r, bm),
+    link: `${SETTINGS}/ad_accounts?business_id=${bm.fbId}#request-${account.fbId}`,
+    paste: account.fbId,
+    accept: owner?.fbId
+      ? { openAs: ownerAdmins, who: `an admin of ${owner.name}`, where: `in ${owner.name}’s requests`, link: `${SETTINGS}/requests?business_id=${owner.fbId}` }
+      : // A personal ad account has no business: the request waits on the account itself and the profile that
+        // owns it accepts (seen 2026-12-24: Caden Dugue's account showed KF BM 01 as CLIENT_RESPONSE_PENDING).
+        { openAs: personalOwner ? [personalOwner] : [], who: 'the profile that owns the account', where: 'in the ad account’s settings', link: accountSettings },
+  }
+  const send: ShareWay = owner?.fbId
+    ? {
+        kind: 'send',
+        fromName: owner.name,
+        // may be empty: the steps then say that none of our profiles is an admin of the owner
+        openAs: ownerAdmins,
+        link: `${SETTINGS}/ad_accounts?business_id=${owner.fbId}&selected_asset_id=${account.fbId}&selected_asset_type=ad-account#share-to-${bm.fbId}`,
+        paste: bm.fbId,
+        review: `https://business.facebook.com/settings/requests/admin_reviews?business_id=${owner.fbId}`,
+      }
+    : {
+        kind: 'send',
+        personal: true,
+        // short, so the tab stays on one line
+        fromName: personalOwner ? personalOwner.name : 'its owner',
+        openAs: personalOwner ? [personalOwner] : [],
+        link: `${accountSettings}#share-to-${bm.fbId}`,
+        paste: bm.fbId,
+      }
   // Option 1 is Send when a business owns the account (Jay, 2026-12-24): it lands at once. For a personal ad
-  // account the request stays first: it is the way known to work (Caden Dugue's, the same day), while sending
-  // from a personal account's settings is not confirmed.
-  if (owner?.fbId) ways.reverse()
+  // account the request is the way known to work (Caden Dugue's, the same day).
+  const ways = owner?.fbId ? [send, request] : [request, send]
   return {
-    account,
+    item: account,
     bm,
-    ownerBm: owner?.fbId ? owner : undefined,
+    note: owner?.fbId ? { tone: 'plain', text: `Owned by the BM ${owner.name}` } : { tone: 'amber', text: 'Personal ad account' },
     ownerProfile: personalOwner,
     // only ways known to work are shown to staff (Jay's rule)
     ways: ways.filter((way) => !way.personal || SEND_FROM_PERSONAL),
   }
+}
+
+// A profile into a business: an admin of the business invites it by email (People, in Business Settings), and
+// the profile accepts from the invite email, opened in its own AdsPower browser.
+export function inviteHelp(data: Data, r: Resolved, profile: Item, bm: Item): ShareHelp | undefined {
+  if (!bm.fbId) return undefined
+  const email = text(profile.record, 'Profile Email')
+  return {
+    item: profile,
+    bm,
+    note: email.includes('@') ? undefined : { tone: 'amber', text: 'No email stored for this profile (Profile Hub)' },
+    ways: [
+      {
+        kind: 'invite',
+        fromName: bm.name,
+        openAs: adminsOf(data, r, bm).filter((admin) => admin.id !== profile.id),
+        link: `${SETTINGS}/business_users?business_id=${bm.fbId}`,
+        paste: email.includes('@') ? email : '',
+        accept: { openAs: [profile], who: profile.name, where: 'from the invite email' },
+      },
+    ],
+  }
+}
+
+// Level 1 (reach by any route): a profile that cannot get to an ad account has more than one way out, so the
+// page lists them and says which it would pick. Two kinds: put the profile into a business that already holds
+// the account, or get the account into a business the profile is already in. Each option says how many of the
+// setup's reach crosses it would clear, because one move often fixes several.
+export interface ReachOption {
+  kind: 'join' | 'share'
+  text: string
+  // crosses of level 1 this one move clears (this one included)
+  fixes: number
+  // the business is one of this setup's own
+  ours: boolean
+  help: ShareHelp
+}
+
+export function reachOptions(data: Data, r: Resolved, profile: Item, account: Item): ReachOption[] {
+  const main = new Set(r.bms.map((bm) => bm.id))
+  const inSetup = new Set(r.allBms.map((bm) => bm.id))
+  const profiles = r.profiles.filter((item) => !isDown(item))
+  const accounts = r.adAccounts.filter((item) => !isDown(item))
+  const options: ReachOption[] = []
+  for (const bm of data.bms) {
+    if (bm.hidden || isDown(bm)) continue
+    const holds = bmHasAccount(bm, account)
+    const member = inBm(profile, bm)
+    if (holds && !member) {
+      const help = inviteHelp(data, r, profile, bm)
+      // every account this business holds that the profile cannot reach today becomes reachable
+      const fixes = new Set([account.id, ...accounts.filter((other) => bmHasAccount(bm, other) && !reaches(profile, other)).map((other) => other.id)]).size
+      if (help) options.push({ kind: 'join', text: `Add ${profile.name} to ${bm.name}`, fixes, ours: inSetup.has(bm.id), help })
+    } else if (member && !holds) {
+      const help = shareHelp(data, r, account, bm)
+      // every profile in this business that cannot reach the account today can afterwards
+      const fixes = new Set([profile.id, ...profiles.filter((other) => inBm(other, bm) && !reaches(other, account)).map((other) => other.id)]).size
+      if (help) options.push({ kind: 'share', text: `Share ${account.name} to ${bm.name}`, fixes, ours: inSetup.has(bm.id), help })
+    }
+  }
+  // The pick: a business of this setup before an outside one (that is where the setup is heading anyway), then
+  // the move that clears the most crosses, then a share before an invite (a share can land at once; an invite
+  // waits for an email to be opened).
+  const rank = (option: ReachOption) => (main.has(option.help.bm.id) ? 0 : option.ours ? 1 : 2)
+  return options.sort((a, b) => rank(a) - rank(b) || b.fixes - a.fixes || Number(a.kind === 'join') - Number(b.kind === 'join') || a.text.localeCompare(b.text)).slice(0, 4)
 }

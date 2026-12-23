@@ -9,7 +9,7 @@ import { notFound } from '../lib/errors'
 import { FacebookClient, type FbObject } from '../lib/facebook'
 import { recordId } from '../lib/ids'
 import { withCredential } from './credentials'
-import { checkShare } from './shares'
+import { checkMember, checkShare } from './shares'
 
 export const syncRouter = Router()
 
@@ -412,4 +412,38 @@ syncRouter.post('/shares/check', async (req, res) => {
   const result = await checkShare(clients([...hinted, ...owners], 4), clients(await tokensIn(String(bmId)), 2), String(account.ad_acc_id), String(bm.bm_id))
   if (result.state === 'connected') await batch([appendLinkStatement(BM_AD_ACCOUNTS, String(bmId), [String(adAccountId)])])
   res.json(result)
+})
+
+// One look at Facebook for one profile and one business: is the profile in it, or is its invite still waiting?
+// When it is in, the link and its role are written the way a sync would write them. Nothing changes on Facebook.
+syncRouter.post('/members/check', async (req, res) => {
+  const { profileId, bmId } = req.body ?? {}
+  const [profile] = await rows(sql('SELECT permanent_token AS token, profile_email AS email FROM profiles WHERE id = ?', String(profileId)))
+  if (!profile) throw notFound(`Profile ${profileId}`)
+  const [bm] = await rows(sql('SELECT bm_id FROM business_managers WHERE id = ?', String(bmId)))
+  if (!bm) throw notFound(`Business Manager ${bmId}`)
+  // admins to ask about a waiting invite: the business's other linked profiles that have a token
+  const others = await rows(
+    sql(
+      `SELECT p.permanent_token AS token FROM profile_business_managers j JOIN profiles p ON p.id = j.profile_id
+       WHERE j.business_manager_id = ? AND p.id != ? AND p.permanent_token IS NOT NULL AND p.permanent_token != ''
+         AND coalesce(p.profile_status, '') NOT IN ('Banned', 'Inactive')
+       ORDER BY j.position_in_business_manager LIMIT 3`,
+      String(bmId),
+      String(profileId),
+    ),
+  )
+  const result = await checkMember(
+    profile.token ? new FacebookClient(profile.token as string) : undefined,
+    others.map((row) => new FacebookClient(row.token as string)),
+    String(bm.bm_id),
+    String(profile.email ?? ''),
+  )
+  if (result.state === 'connected') {
+    await batch([
+      appendLinkStatement(BM_PROFILES, String(bmId), [String(profileId)]),
+      sql(`UPDATE profiles SET bm_roles = json_patch(coalesce(bm_roles, '{}'), ?) WHERE id = ?`, JSON.stringify({ [String(bmId)]: result.roles ?? [] }), String(profileId)),
+    ])
+  }
+  res.json({ state: result.state, calls: result.calls, detail: result.detail })
 })

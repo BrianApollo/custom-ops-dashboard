@@ -61,3 +61,38 @@ export async function checkShare(accountSide: Reader[], bmSide: Reader[], fbAcco
     detail: last || 'No profile with a token can look at this ad account or business.',
   }
 }
+
+// Is a profile in a business? One look, for one pair, so an invite done by hand can be confirmed without a
+// whole sync. `own` is the profile's own login when it has one: its list of businesses answers at once, with
+// its role. A waiting invite only shows to an admin of the business, by the email it was sent to.
+export interface MemberCheck extends ShareCheck {
+  roles?: string[]
+}
+export async function checkMember(own: Reader | undefined, admins: Reader[], fbBmId: string, email: string): Promise<MemberCheck> {
+  let calls = 0
+  let last = ''
+  let looked = false
+  if (own) {
+    calls++
+    try {
+      const mine = await own.list('me/businesses', { fields: 'id,permitted_roles', limit: 100 })
+      looked = true
+      const business = mine.find((other) => String(other.id) === fbBmId)
+      if (business) return { state: 'connected', calls, roles: (business.permitted_roles as string[] | undefined) ?? [] }
+    } catch (error) {
+      last = (error as Error).message
+    }
+  }
+  for (const admin of admins) {
+    calls++
+    try {
+      const pending = await admin.list(`${fbBmId}/pending_users`, { fields: 'email,role,status', limit: 200 })
+      looked = true
+      if (email && pending.some((invite) => String(invite.email ?? '').toLowerCase() === email.toLowerCase())) return { state: 'pending', calls }
+      break
+    } catch (error) {
+      last = (error as Error).message
+    }
+  }
+  return looked ? { state: 'none', calls } : { state: 'unknown', calls, detail: last || 'No profile with a token can look at this business.' }
+}
