@@ -5,15 +5,14 @@ import { useAuth } from '../auth'
 import {
   accountHasPixel,
   bmHasAccount,
-  BM_SLOTS,
   EMPTY,
   inBm,
   linksOf,
   parseSlots,
   profileHasPage,
-  PROFILE_SLOTS,
   resolve,
   roleIn,
+  SLOT_PLAN,
   todos,
   waysIn,
   type Resolved,
@@ -27,7 +26,7 @@ import { api, ApiError, text, type ApiRecord } from '../lib/api'
 
 const CURRENT_KEY = 'ops.primarySetup'
 const TEXT: Record<Tone, string> = { green: 'text-emerald-700', amber: 'text-amber-700', red: 'text-red-700', blue: 'text-blue-700', neutral: 'text-neutral-600' }
-const ROW_LABEL = 'pt-2.5 text-[11px] font-bold tracking-wider text-neutral-500 uppercase'
+const ROW_LABEL = 'pt-2.5 text-[11px] font-bold tracking-wider whitespace-nowrap text-neutral-500 uppercase'
 
 interface SyncState {
   total: number
@@ -317,13 +316,12 @@ export function PrimarySetup() {
           r={r}
           items={r.profiles}
           backups={r.backupProfiles}
-          places={PROFILE_SLOTS}
           options={candidates(data.profiles)}
           markOf={markOf}
           onPick={toggle}
           onAdd={(id, backup) => add(backup ? 'backupProfiles' : 'profiles', id)}
         />
-        <Row kind="bm" r={r} items={r.bms} backups={r.backupBms} places={BM_SLOTS} options={candidates(data.bms)} markOf={markOf} onPick={toggle} onAdd={(id, backup) => add(backup ? 'backupBms' : 'bms', id)} />
+        <Row kind="bm" r={r} items={r.bms} backups={r.backupBms} options={candidates(data.bms)} markOf={markOf} onPick={toggle} onAdd={(id, backup) => add(backup ? 'backupBms' : 'bms', id)} />
         <Row
           kind="adAccount"
           r={r}
@@ -390,16 +388,21 @@ function Tile({ r, item, mark, onPick }: { r: Resolved; item: Item; mark?: Mark;
   const Icon = KINDS[item.kind].icon
   const links = linksOf(r, item)
   const bad = trouble(item)
+  const have = links.filter((link) => link.ok).length
+  // the tile wears the ring's colour: green when everything is connected, amber while something is missing
+  const state = !links.length ? 'none' : have === links.length ? 'done' : 'part'
+  const EDGE = { none: 'border-neutral-200 hover:border-neutral-400', done: 'border-emerald-500 hover:border-emerald-600', part: 'border-amber-400 hover:border-amber-500' }
+  const INK = { none: 'text-neutral-500', done: 'text-emerald-600', part: 'text-amber-500' }
   return (
     <button
       onClick={onPick}
       data-key={item.key}
       aria-pressed={mark === 'picked'}
       className={`relative z-[1] flex items-center gap-2 rounded-xl border-[1.5px] bg-white py-2 pr-2.5 pl-3 text-left text-sm focus-visible:outline-2 focus-visible:outline-blue-700 ${
-        mark ? MARK[mark] : 'border-neutral-200 hover:border-neutral-400'
+        mark ? MARK[mark] : EDGE[state]
       }`}
     >
-      <Icon className="size-4 shrink-0 text-neutral-500" />
+      <Icon className={`size-4 shrink-0 ${INK[state]}`} />
       <span className="max-w-44 truncate font-medium" title={item.name}>
         {item.name}
       </span>
@@ -408,8 +411,43 @@ function Tile({ r, item, mark, onPick }: { r: Resolved; item: Item; mark?: Mark;
           <span className={`size-2 shrink-0 rounded-full ${bad.tone === 'red' ? 'bg-red-500' : 'bg-amber-500'}`} />
         </Tip>
       )}
-      <Ring have={links.filter((link) => link.ok).length} need={links.length} />
+      <Ring have={have} need={links.length} />
     </button>
+  )
+}
+
+// An empty place. `slot` = one the setup should fill, `bonus` = welcome but not needed, `plus` = add another.
+// All three open the same searchable picker (the shared Combobox).
+const ADD_LOOK = {
+  slot: 'flex h-[42px] w-36 items-center justify-center gap-1.5 rounded-xl border-[1.5px] border-dashed border-neutral-300 text-sm text-neutral-400 hover:border-blue-600 hover:bg-blue-50/50 hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-blue-700',
+  bonus: 'flex h-[42px] w-28 items-center justify-center gap-1.5 rounded-xl border-[1.5px] border-dashed border-neutral-200 text-sm text-neutral-300 hover:border-blue-600 hover:bg-blue-50/50 hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-blue-700',
+  plus: 'flex size-[34px] items-center justify-center rounded-full border-[1.5px] border-neutral-300 text-neutral-500 hover:border-blue-600 hover:bg-blue-50 hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-blue-700',
+}
+
+function AddSlot({ kind, look, options, noun, onPick }: { kind: Kind; look: keyof typeof ADD_LOOK; options: Option[]; noun: string; onPick: (id: string) => void }) {
+  const Icon = KINDS[kind].icon
+  const label = `Add ${/^[aeiou]/i.test(KINDS[kind].label) ? 'an' : 'a'} ${KINDS[kind].label.toLowerCase()}`
+  return (
+    <Combobox
+      value=""
+      options={options}
+      placeholder={label}
+      noun={noun}
+      onValueChange={(id) => id && onPick(id)}
+      trigger={{
+        label,
+        className: ADD_LOOK[look],
+        content:
+          look === 'plus' ? (
+            <Plus className="size-4" />
+          ) : (
+            <>
+              <Icon className="size-4" />
+              <Plus className="size-3.5" />
+            </>
+          ),
+      }}
+    />
   )
 }
 
@@ -418,28 +456,38 @@ interface RowProps {
   r: Resolved
   items: Item[]
   backups: Item[]
-  // how many places the row has; none = as many as they like
-  places?: number
   options: Option[]
   markOf: (item: Item) => Mark | undefined
   onPick: (item: Item) => void
   onAdd: (id: string, backup: boolean) => void
 }
 
-function Row({ kind, r, items, backups, places, options, markOf, onPick, onAdd }: RowProps) {
-  const full = places !== undefined && items.length >= places
+function Row({ kind, r, items, backups, options, markOf, onPick, onAdd }: RowProps) {
   const noun = KINDS[kind].plural.toLowerCase()
+  const plan = SLOT_PLAN[kind as keyof typeof SLOT_PLAN]
+  // empty slots still to fill, then lighter ones that are welcome but not needed; past those, a small plus
+  const needed = Math.max(0, plan.need - items.length)
+  const welcome = Math.max(0, plan.nice - Math.max(items.length, plan.need))
+  const enough = items.length >= plan.need
   return (
-    <section aria-label={KINDS[kind].plural} className="grid gap-3 py-4 lg:grid-cols-[6.5rem_minmax(0,1fr)_15rem]">
+    <section aria-label={KINDS[kind].plural} className="grid gap-3 py-4 lg:grid-cols-[9rem_minmax(0,1fr)_15rem]">
       <h2 className={ROW_LABEL}>
         {kind === 'bm' ? 'BMs' : KINDS[kind].plural}
-        {places !== undefined && <span className="ml-1 font-medium text-neutral-400">{items.length}/{places}</span>}
+        <span className={`ml-1 font-semibold ${enough ? 'text-emerald-600' : 'text-neutral-400'}`}>
+          {items.length}/{plan.need}
+        </span>
       </h2>
       <div className="flex flex-wrap items-center gap-2">
         {items.map((item) => (
           <Tile key={item.id} r={r} item={item} mark={markOf(item)} onPick={() => onPick(item)} />
         ))}
-        {!full && <Combobox value="" options={options} placeholder="Add" noun={noun} onValueChange={(id) => id && onAdd(id, false)} className="w-28" />}
+        {Array.from({ length: needed }, (_, index) => (
+          <AddSlot key={`need-${index}`} kind={kind} look="slot" options={options} noun={noun} onPick={(id) => onAdd(id, false)} />
+        ))}
+        {Array.from({ length: welcome }, (_, index) => (
+          <AddSlot key={`nice-${index}`} kind={kind} look="bonus" options={options} noun={noun} onPick={(id) => onAdd(id, false)} />
+        ))}
+        {needed + welcome === 0 && <AddSlot kind={kind} look="plus" options={options} noun={noun} onPick={(id) => onAdd(id, false)} />}
       </div>
       <div className="lg:border-l lg:border-dashed lg:border-neutral-300 lg:pl-3">
         <p className="mb-1.5 text-[11px] text-neutral-500">Backups</p>
@@ -447,7 +495,7 @@ function Row({ kind, r, items, backups, places, options, markOf, onPick, onAdd }
           {backups.map((item) => (
             <Tile key={item.id} r={r} item={item} mark={markOf(item)} onPick={() => onPick(item)} />
           ))}
-          <Combobox value="" options={options} placeholder="Add" noun={noun} onValueChange={(id) => id && onAdd(id, true)} className="w-28" />
+          <AddSlot kind={kind} look="plus" options={options} noun={noun} onPick={(id) => onAdd(id, true)} />
         </div>
       </div>
     </section>

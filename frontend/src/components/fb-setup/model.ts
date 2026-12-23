@@ -20,9 +20,13 @@ export type SlotKey = keyof Slots
 
 export const EMPTY: Slots = { profiles: [], backupProfiles: [], bms: [], backupBms: [], adAccounts: [], backupAdAccounts: [], pages: [], pixels: [] }
 
-// how many open places a row shows; ad accounts and backups have no limit
-export const PROFILE_SLOTS = 5
-export const BM_SLOTS = 3
+// Slots (Jay, 2026-12-24): `need` is what a setup should have; up to `nice` is the best case and shown as
+// lighter slots; more than that is always allowed. Backups have no slots.
+export const SLOT_PLAN = {
+  profile: { need: 5, nice: 5 },
+  bm: { need: 3, nice: 5 },
+  adAccount: { need: 10, nice: 10 },
+} as const
 
 export function parseSlots(raw: unknown): Slots {
   let value: Partial<Record<SlotKey, unknown>> = {}
