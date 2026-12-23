@@ -1,4 +1,4 @@
-import { ArrowLeftRight, Check, ChevronDown, Plus, RefreshCcw, ShieldCheck, Trash2, X } from 'lucide-react'
+import { ArrowLeftRight, Check, ChevronDown, Link2, Plus, RefreshCcw, ShieldCheck, Trash2, X } from 'lucide-react'
 import { Popover } from 'radix-ui'
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useAuth } from '../auth'
@@ -18,6 +18,7 @@ import {
   resolve,
   roleIn,
   ROWS,
+  shareHelp,
   SLOT_KEYS,
   SLOT_PLAN,
   todos,
@@ -25,6 +26,7 @@ import {
   type Level,
   type Resolved,
   type RowKind,
+  type ShareHelp,
   type SlotKey,
   type Slots,
 } from '../components/fb-setup/model'
@@ -510,7 +512,7 @@ export function PrimarySetup() {
         />
       )}
 
-      {level && <LevelTable r={r} n={level} level={steps[level - 1]} />}
+      {level && <LevelTable r={r} data={data} n={level} level={steps[level - 1]} />}
     </Roles.Provider>
   )
 }
@@ -869,8 +871,20 @@ function LevelButton({ n, level, done, current, open, onOpen }: { n: number; lev
 
 // One level's table. Level 1 is reach by any route (plain crosses); levels 2 and 3 are the wiring. Backups are listed after the main rows, lighter: they are not part of the count.
 // The share plan for the level (what to do, most useful first) stays folded away until asked for.
-function LevelTable({ r, n, level }: { r: Resolved; n: number; level: Level }) {
+function LevelTable({ r, data, n, level }: { r: Resolved; data: Data; n: number; level: Level }) {
   const [plan, setPlan] = useState(false)
+  // the share whose link was copied last: its steps stay on screen until closed
+  const [help, setHelp] = useState<ShareHelp>()
+  const [copied, setCopied] = useState('')
+  async function copy(value: string) {
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopied(value)
+    } catch {
+      // a browser that will not let the page copy: the text is on screen to copy by hand
+      setCopied('')
+    }
+  }
   const list = todos(r).filter((todo) => todo.level === n)
   const spare = new Set([...r.backupProfiles, ...r.backupBms, ...r.backupAdAccounts].map((item) => item.id))
   const done = level.need > 0 && level.have === level.need
@@ -905,13 +919,56 @@ function LevelTable({ r, n, level }: { r: Resolved; n: number; level: Level }) {
           ]}
         />
       )}
+      {n === 3 && help && (
+        <div role="status" className="mb-3 max-w-3xl rounded-xl border-[1.5px] border-blue-600 px-4 py-3 text-sm">
+          <div className="flex items-start gap-2">
+            <p className="flex-1 font-semibold">
+              {copied === help.link ? 'Link copied' : 'Copy this link'} · {help.account.name} → {help.bm.name}
+            </p>
+            <button onClick={() => setHelp(undefined)} aria-label="Close" className="inline-flex size-6 items-center justify-center rounded text-neutral-500 hover:bg-neutral-100">
+              <X className="size-4" />
+            </button>
+          </div>
+          <ol className="mt-1.5 list-decimal space-y-1 pl-5">
+            <li>
+              Open AdsPower as{' '}
+              {help.openAs.length ? <b className="font-semibold">{help.openAs.slice(0, 3).map((profile) => profile.name).join(' or ')}</b> : <b className="font-semibold text-amber-700">an admin of {help.route === 'owner' ? 'the owning BM' : help.bm.name} (none of our profiles is one)</b>}
+            </li>
+            <li>
+              Paste the link in the address bar{' '}
+              <button onClick={() => copy(help.link)} className="text-xs text-blue-700 underline-offset-2 hover:underline">
+                {copied === help.link ? 'copied' : 'copy again'}
+              </button>
+            </li>
+            {help.route === 'owner' ? (
+              <li>
+                Press <b className="font-semibold">Assign partner</b>, choose <b className="font-semibold">Business ID</b> and paste <CopyId value={help.paste.value} copied={copied} onCopy={copy} />
+              </li>
+            ) : (
+              <li>
+                Press <b className="font-semibold">Add</b>, then <b className="font-semibold">Request access to an ad account</b> and paste <CopyId value={help.paste.value} copied={copied} onCopy={copy} />
+              </li>
+            )}
+            <li>{help.route === 'owner' ? 'Give full control and confirm. Then press Sync here: the cross turns into a tick.' : 'Ask for full control and send. The account’s admin accepts it, then Sync here turns the cross into a tick.'}</li>
+          </ol>
+        </div>
+      )}
       {n === 3 && (
         <Grid
           title="Ad accounts – BMs"
           spare={spare}
           rows={r.allAccounts}
+          onShare={(share) => {
+            setHelp(share)
+            void copy(share.link)
+          }}
           groups={[
-            { kind: 'bm', columns: r.allBms, cell: (account, bm) => ({ ok: bmHasAccount(bm, account) }) },
+            {
+              kind: 'bm',
+              columns: r.allBms,
+              // a missing share comes with the link and steps to do it by hand; dead assets get none
+              cell: (account, bm) => (bmHasAccount(bm, account) ? { ok: true } : { ok: false, share: isDown(account) || isDown(bm) ? undefined : shareHelp(data, r, account, bm) }),
+            },
             { kind: 'pixel', columns: r.pixels, cell: (account, pixel) => ({ ok: accountHasPixel(account, pixel) }) },
           ]}
         />
@@ -943,6 +1000,20 @@ interface Cell {
   ok: boolean
   label?: string
   tone?: Tone
+  // a missing share that staff can do by hand: the cross then offers its link
+  share?: ShareHelp
+}
+
+// an id to paste on Facebook, with its own copy button
+function CopyId({ value, copied, onCopy }: { value: string; copied: string; onCopy: (value: string) => void }) {
+  return (
+    <>
+      <b className="font-semibold tabular-nums">{value}</b>{' '}
+      <button onClick={() => onCopy(value)} className="text-xs text-blue-700 underline-offset-2 hover:underline">
+        {copied === value ? 'copied' : 'copy ID'}
+      </button>
+    </>
+  )
 }
 interface GridGroup {
   kind: Kind
@@ -950,9 +1021,9 @@ interface GridGroup {
   cell: (row: Item, column: Item) => Cell
 }
 
-// Ticks and crosses only: nothing in a table is a button, because the dashboard cannot send these shares
-// (Jay, 2026-12-24: "only things that work").
-function Grid({ title, rows, groups, spare }: { title: string; rows: Item[]; groups: GridGroup[]; spare?: Set<string> }) {
+// Ticks and crosses. Nothing here pretends to send a share (Jay, 2026-12-24: "only things that work"): a cross
+// that carries `share` has one real button beside it, which copies the link to the right Facebook screen.
+function Grid({ title, rows, groups, spare, onShare }: { title: string; rows: Item[]; groups: GridGroup[]; spare?: Set<string>; onShare?: (share: ShareHelp) => void }) {
   const shown = groups.filter((group) => group.columns.length)
   // the first column of every group after the first carries the dividing line
   const columns = shown.flatMap((group, g) => group.columns.map((column, c) => ({ group, column, divide: g > 0 && c === 0 })))
@@ -1011,8 +1082,20 @@ function Grid({ title, rows, groups, spare }: { title: string; rows: Item[]; gro
                         {cell.label}
                       </span>
                     ) : (
-                      <span className="inline-flex size-7 items-center justify-center rounded-full bg-red-100 text-red-600">
-                        <X className="size-4" strokeWidth={3.5} aria-label="Not connected" />
+                      <span className="inline-flex items-center gap-2">
+                        <span className="inline-flex size-7 items-center justify-center rounded-full bg-red-100 text-red-600">
+                          <X className="size-4" strokeWidth={3.5} aria-label="Not connected" />
+                        </span>
+                        {cell.share && onShare && (
+                          <button
+                            onClick={() => onShare(cell.share!)}
+                            aria-label={`Copy the link to share ${row.name} with ${column.name}`}
+                            className="inline-flex items-center gap-1 rounded-full border border-neutral-300 px-2 py-0.5 text-xs font-medium text-neutral-600 hover:border-blue-600 hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+                          >
+                            <Link2 className="size-3.5" />
+                            Copy link
+                          </button>
+                        )}
                       </span>
                     )}
                   </td>
