@@ -403,7 +403,8 @@ export function shareHelp(data: Data, r: Resolved, account: Item, bm: Item): Sha
       : {
           kind: 'send',
           personal: true,
-          fromName: personalOwner ? `the profile ${personalOwner.name}` : 'the profile that owns the account',
+          // short, so the tab stays on one line
+          fromName: personalOwner ? personalOwner.name : 'its owner',
           openAs: personalOwner ? [personalOwner] : [],
           link: `${accountSettings}#share-to-${bm.fbId}`,
           paste: bm.fbId,
