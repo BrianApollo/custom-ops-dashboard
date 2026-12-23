@@ -601,7 +601,7 @@ function Tile({ r, item, mark, onPick }: { r: Resolved; item: Item; mark?: Mark;
       <span className="min-w-0 flex-1 truncate font-medium" title={item.name}>
         {item.name}
       </span>
-      <RoleMarks item={item} />
+      <RoleMarks item={item} pinned />
       {item.kind === 'adAccount' && state !== 'down' && <Spend account={item} />}
       {ways?.safe && (
         <Tip label={`Backed up: ${ways.bms} BMs and ${ways.profiles} profiles reach it`}>
@@ -681,7 +681,7 @@ function Row({ kind, r, items, backups, options, markOf, onPick, onAdd }: RowPro
           {working}/{plan.need}
         </span>
       </h2>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-3">
         {items.map((item) => (
           <Tile key={item.id} r={r} item={item} mark={markOf(item)} onPick={() => onPick(item)} />
         ))}
@@ -695,7 +695,7 @@ function Row({ kind, r, items, backups, options, markOf, onPick, onAdd }: RowPro
       </div>
       <div className="lg:border-l lg:border-dashed lg:border-neutral-300 lg:pl-3">
         <p className="mb-1.5 text-[11px] text-neutral-500">Backups</p>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-3">
           {backups.map((item) => (
             <Tile key={item.id} r={r} item={item} mark={markOf(item)} onPick={() => onPick(item)} />
           ))}
@@ -793,11 +793,13 @@ function Needs({ r, data, item, onTool, onRemove }: { r: Resolved; data: Data; i
 }
 
 // Small logos beside a profile's name: what it is used for
-function RoleMarks({ item }: { item: Item }) {
+// `pinned`: on a tile they sit on its top edge like badges, so the name keeps its room (Jay, 2026-12-24);
+// the white behind them hides the tile's border there.
+function RoleMarks({ item, pinned }: { item: Item; pinned?: boolean }) {
   const roles = useContext(Roles)(item)
   if (!roles.length) return null
   return (
-    <span className="flex shrink-0 items-center gap-1">
+    <span className={pinned ? 'absolute -top-[9px] right-3 flex items-center gap-1 rounded-full bg-white px-1' : 'flex shrink-0 items-center gap-1'}>
       {roles.map((role) => (
         <Tip key={role} label={ROLE_SAYS[role]}>
           {/* the span takes the tooltip, so the logo inside can be a plain image */}
