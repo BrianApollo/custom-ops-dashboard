@@ -1033,7 +1033,11 @@ function ShareSteps({ way, help, copied, onCopy }: { way: ShareWay; help: ShareH
                 open AdsPower as {names(way.accept.openAs, way.accept.at.name)}, paste this link {way.accept.link && copyLink(way.accept.link, 'Copy accept link')} and approve the request from {help.bm.name} in {way.accept.at.name}
               </>
             ) : (
-              <>this is a personal ad account, so the profile that owns it accepts the request (it gets a notification in Ads Manager)</>
+              <>
+                this is a personal ad account, so the request waits on the account itself. Open AdsPower as{' '}
+                {way.accept.openAs.length ? <b className={B}>{way.accept.openAs[0].name}</b> : <b className={`${B} text-amber-700`}>the profile that owns it</b>}, paste this link{' '}
+                {way.accept.link && copyLink(way.accept.link, 'Copy accept link')} and approve {help.bm.name}'s request in the ad account's settings (it also shows under the bell in Ads Manager)
+              </>
             )}
           </li>
         )}
