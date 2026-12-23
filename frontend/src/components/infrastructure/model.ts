@@ -52,7 +52,8 @@ export const KINDS: Record<Kind, KindMeta> = {
     idField: 'Ad Acc ID',
     syncedField: 'Last Synced',
     icon: CreditCard,
-    fields: 'Ad Acc ID,Ad Acc Name,Ad Acc Status,Disable Reason,Currency,Account Type,Timezone,Amount Spent,Last Synced,Hidden,Owner BM,Linked BM,Linked Pixels',
+    // `In Use` = we are running on it now (set by hand); `Card` = the card Facebook shows on the account (from the sync)
+    fields: 'Ad Acc ID,Ad Acc Name,Ad Acc Status,Disable Reason,Currency,Account Type,Timezone,Amount Spent,Last Synced,Hidden,Owner BM,Linked BM,Linked Pixels,In Use,Card',
   },
   page: {
     table: 'pages',
@@ -62,7 +63,7 @@ export const KINDS: Record<Kind, KindMeta> = {
     idField: 'Page ID',
     syncedField: 'Last Synced',
     icon: Flag,
-    fields: 'Page ID,Page Name,Published,Page Link,Verification Status,Fan Count,Last Synced,Hidden,Linked Profiles',
+    fields: 'Page ID,Page Name,Published,Page Link,Verification Status,Fan Count,Last Synced,Hidden,Linked Profiles,In Use',
   },
   pixel: {
     table: 'pixels',

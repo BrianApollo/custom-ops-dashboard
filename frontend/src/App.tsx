@@ -10,6 +10,8 @@ import { Login } from "./pages/Login";
 import { Manage } from "./pages/Manage";
 import { Overview } from "./pages/Overview";
 import { CampaignLauncher } from "./pages/launcher/CampaignLauncher";
+import { AdAccounts } from "./pages/AdAccounts";
+import { FbPages } from "./pages/FbPages";
 import { PrimarySetup } from "./pages/PrimarySetup";
 import { Products } from "./pages/Products";
 import { ProfileHub } from "./pages/ProfileHub";
@@ -46,6 +48,8 @@ function Dashboard() {
           <Route path="campaigns/:id" element={<CampaignView />} />
           <Route path="rules" element={<Rules />} />
           <Route path="setups" element={<PrimarySetup />} />
+          <Route path="ad-accounts" element={<AdAccounts />} />
+          <Route path="fb-pages" element={<FbPages />} />
           {/* the page was called Primary Setup until 2026-12-24; old links still land on it */}
           <Route path="primary-setup" element={<Navigate to="/setups" replace />} />
           <Route path="infrastructure" element={<Infrastructure />} />
