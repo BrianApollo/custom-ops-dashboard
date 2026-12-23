@@ -382,7 +382,7 @@ export function shareHelp(data: Data, r: Resolved, account: Item, bm: Item): Sha
     link: `${SETTINGS}/ad_accounts?business_id=${bm.fbId}#request-${account.fbId}`,
     paste: account.fbId,
     accept: owner?.fbId
-      ? { openAs: ownerAdmins, who: `an admin of ${owner.name}`, where: `in ${owner.name}’s requests`, link: `${SETTINGS}/requests?business_id=${owner.fbId}` }
+      ? { openAs: ownerAdmins, who: `an admin of ${owner.name}`, where: `in ${owner.name}’s requests`, link: `${SETTINGS}/requests/?business_id=${owner.fbId}` }
       : // A personal ad account has no business: the request waits on the account itself and the profile that
         // owns it accepts (seen 2026-12-24: Caden Dugue's account showed KF BM 01 as CLIENT_RESPONSE_PENDING).
         { openAs: personalOwner ? [personalOwner] : [], who: 'the profile that owns the account', where: 'in the ad account’s settings', link: accountSettings },
@@ -395,7 +395,7 @@ export function shareHelp(data: Data, r: Resolved, account: Item, bm: Item): Sha
         openAs: ownerAdmins,
         link: `${SETTINGS}/ad_accounts?business_id=${owner.fbId}&selected_asset_id=${account.fbId}&selected_asset_type=ad-account#share-to-${bm.fbId}`,
         paste: bm.fbId,
-        review: `https://business.facebook.com/settings/requests/admin_reviews?business_id=${owner.fbId}`,
+        review: `${SETTINGS}/requests/?business_id=${owner.fbId}`,
       }
     : {
         kind: 'send',
@@ -438,7 +438,8 @@ export function inviteHelp(data: Data, r: Resolved, profile: Item, bm: Item): Sh
         accept: { openAs: [profile], who: profile.name, where: 'from the invite email' },
         // Facebook may hold the invite until ANOTHER full-control admin of the business approves it; the email is
         // only sent after that (seen 2026-12-24 on KF BM 01: "Invitation request sent for approval")
-        review: `https://business.facebook.com/settings/requests/admin_reviews?business_id=${bm.fbId}`,
+        // the Requests page of the business: where Jay approved one on 2026-12-24 (KF BM 01)
+        review: `${SETTINGS}/requests/?business_id=${bm.fbId}`,
       },
     ],
   }
