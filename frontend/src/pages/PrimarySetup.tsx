@@ -1089,8 +1089,9 @@ interface Cell {
 
 // The two ways wear their own colour, so staff can tell at a glance which one they are following
 const WAY = {
-  request: { title: 'Request it', ink: 'text-blue-700', dot: 'bg-blue-600', edge: 'border-blue-600', button: 'bg-blue-700 hover:bg-blue-800' },
-  send: { title: 'Send it', ink: 'text-violet-700', dot: 'bg-violet-600', edge: 'border-violet-600', button: 'bg-violet-700 hover:bg-violet-800' },
+  // Send is blue and Request violet (Jay, 2026-12-24)
+  send: { title: 'Send it', ink: 'text-blue-700', dot: 'bg-blue-600', edge: 'border-blue-600', button: 'bg-blue-700 hover:bg-blue-800' },
+  request: { title: 'Request it', ink: 'text-violet-700', dot: 'bg-violet-600', edge: 'border-violet-600', button: 'bg-violet-700 hover:bg-violet-800' },
 } as const
 
 interface ShareCheck {
