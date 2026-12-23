@@ -1,7 +1,8 @@
-import { ArrowLeftRight, ArrowRight, Check, ChevronDown, Copy, Link2, Plus, RefreshCcw, ShieldCheck, Trash2, X } from 'lucide-react'
+import { ArrowLeftRight, ArrowRight, Check, CheckCheck, ChevronDown, ClipboardPaste, Copy, FilePlus2, Handshake, Link2, Plus, RefreshCcw, ShieldCheck, Trash2, User, X } from 'lucide-react'
 import { Popover } from 'radix-ui'
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useAuth } from '../auth'
+import adspower from '../assets/tools/adspower.png'
 import {
   accountHasPixel,
   bestBackup,
@@ -1088,22 +1089,8 @@ interface Cell {
 
 // The two ways wear their own colour, so staff can tell at a glance which one they are following
 const WAY = {
-  request: {
-    title: 'Request it',
-    top: 'border-t-blue-600',
-    ink: 'text-blue-700',
-    dot: 'bg-blue-600',
-    on: 'border-blue-600 ring-2 ring-blue-600/20',
-    button: 'bg-blue-700 hover:bg-blue-800',
-  },
-  send: {
-    title: 'Send it',
-    top: 'border-t-violet-600',
-    ink: 'text-violet-700',
-    dot: 'bg-violet-600',
-    on: 'border-violet-600 ring-2 ring-violet-600/20',
-    button: 'bg-violet-700 hover:bg-violet-800',
-  },
+  request: { title: 'Request it', ink: 'text-blue-700', dot: 'bg-blue-600', edge: 'border-blue-600', button: 'bg-blue-700 hover:bg-blue-800' },
+  send: { title: 'Send it', ink: 'text-violet-700', dot: 'bg-violet-600', edge: 'border-violet-600', button: 'bg-violet-700 hover:bg-violet-800' },
 } as const
 
 interface ShareCheck {
@@ -1111,19 +1098,17 @@ interface ShareCheck {
   detail?: string
 }
 
-// What opens when "Copy link" beside a cross is pressed: the two ways to get this ad account into this business,
-// side by side, and a button that asks Facebook about this one share (no whole sync).
+// What opens when "Copy link" beside a cross is pressed: how to get this ad account into this business by hand.
+// One way at a time, chosen with the tabs at the top right (Jay's pick, 2026-12-24), its steps as small tiles
+// across the width, and a button that asks Facebook about this one share (no whole sync).
 function ShareBox({ help, copied, onCopy, onClose, onChanged }: { help: ShareHelp; copied: string; onCopy: (value: string) => void; onClose: () => void; onChanged: () => void }) {
   const { expire } = useAuth()
   const [checking, setChecking] = useState(false)
   const [result, setResult] = useState<ShareCheck>()
-  const AccountIcon = KINDS.adAccount.icon
-  const BmIcon = KINDS.bm.icon
-  // Two looks while Jay chooses (2026-12-24): one way at a time behind tabs (the default), or both side by side
-  // (add ?share=cards to the address). Keep one and delete the other once he has picked.
-  const sideBySide = new URLSearchParams(window.location.search).get('share') === 'cards'
   const [kind, setKind] = useState<ShareWay['kind']>()
   const chosen = help.ways.find((way) => way.kind === kind) ?? help.ways[0]
+  const AccountIcon = KINDS.adAccount.icon
+  const BmIcon = KINDS.bm.icon
   // a new share starts with no answer
   useEffect(() => setResult(undefined), [help.account.id, help.bm.id])
 
@@ -1131,13 +1116,8 @@ function ShareBox({ help, copied, onCopy, onClose, onChanged }: { help: ShareHel
     setChecking(true)
     try {
       // who might be able to see the account: everyone the steps name (the owner of a personal account is only known here)
-      const profileIds = [
-        ...new Set([...(help.ownerProfile ? [help.ownerProfile.id] : []), ...help.ways.flatMap((way) => [...way.openAs, ...(way.accept?.openAs ?? [])]).map((profile) => profile.id)]),
-      ]
-      const answer = await api<ShareCheck>('/facebook/shares/check', {
-        method: 'POST',
-        body: { adAccountId: help.account.id, bmId: help.bm.id, profileIds },
-      })
+      const profileIds = [...new Set([...(help.ownerProfile ? [help.ownerProfile.id] : []), ...help.ways.flatMap((way) => [...way.openAs, ...(way.accept?.openAs ?? [])]).map((profile) => profile.id)])]
+      const answer = await api<ShareCheck>('/facebook/shares/check', { method: 'POST', body: { adAccountId: help.account.id, bmId: help.bm.id, profileIds } })
       setResult(answer)
       // connected: the server has written the link, so the cross becomes a tick on reload
       if (answer.state === 'connected') onChanged()
@@ -1149,22 +1129,10 @@ function ShareBox({ help, copied, onCopy, onClose, onChanged }: { help: ShareHel
   }
 
   const RESULT = {
-    connected: {
-      text: `Done. ${help.account.name} is in ${help.bm.name}.`,
-      look: 'border-emerald-500 text-emerald-700',
-    },
-    pending: {
-      text: 'The request is on Facebook, waiting to be accepted.',
-      look: 'border-blue-500 text-blue-700',
-    },
-    none: {
-      text: 'Not on Facebook yet.',
-      look: 'border-neutral-300 text-neutral-700',
-    },
-    unknown: {
-      text: 'Could not check.',
-      look: 'border-amber-400 text-amber-700',
-    },
+    connected: { text: `Done. ${help.account.name} is in ${help.bm.name}.`, look: 'border-emerald-500 text-emerald-700' },
+    pending: { text: 'The request is on Facebook, waiting to be accepted.', look: 'border-blue-500 text-blue-700' },
+    none: { text: 'Not on Facebook yet.', look: 'border-neutral-300 text-neutral-700' },
+    unknown: { text: 'Could not check.', look: 'border-amber-400 text-amber-700' },
   }
   return (
     <div role="status" className="mb-3 w-0 min-w-full rounded-2xl border-[1.5px] border-neutral-300 bg-white p-4 text-sm shadow-sm">
@@ -1183,55 +1151,44 @@ function ShareBox({ help, copied, onCopy, onClose, onChanged }: { help: ShareHel
           </span>
         ) : (
           <span data-owner="personal" className="rounded-full border border-amber-400 px-2.5 py-0.5 text-xs font-medium text-amber-700">
-            Personal ad account
-            {help.ownerProfile ? ` of ${help.ownerProfile.name}` : ''}
+            Personal ad account{help.ownerProfile ? ` of ${help.ownerProfile.name}` : ''}
           </span>
         )}
         <span className="flex-1" />
+        {/* the two ways, as tabs in their own colour */}
+        <div role="tablist" aria-label="How to share it" className="flex flex-wrap gap-1.5">
+          {help.ways.map((way) => {
+            const look = WAY[way.kind]
+            const active = way === chosen
+            return (
+              <button
+                key={way.kind}
+                role="tab"
+                aria-selected={active}
+                data-tab={way.kind}
+                onClick={() => {
+                  setKind(way.kind)
+                  // the chosen way's link replaces the other on the clipboard, so a paste cannot open the wrong screen
+                  onCopy(way.link)
+                }}
+                className={`inline-flex items-center gap-2 rounded-full border-[1.5px] px-3.5 py-1.5 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
+                  active ? `border-transparent text-white ${look.button}` : `border-neutral-300 bg-white hover:border-neutral-400 ${look.ink}`
+                }`}
+              >
+                {look.title}
+                <span className={`font-normal ${active ? 'text-white/85' : 'text-neutral-500'}`}>from {way.fromName}</span>
+              </button>
+            )
+          })}
+        </div>
         <button onClick={onClose} aria-label="Close" className="inline-flex size-7 items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-100">
           <X className="size-4" />
         </button>
       </div>
 
-      {sideBySide ? (
-        <div className="mt-3 grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(19rem,1fr))]">
-          {help.ways.map((way) => (
-            <ShareCard key={way.kind} way={way} help={help} copied={copied} onCopy={onCopy} />
-          ))}
-        </div>
-      ) : (
-        <>
-          {/* one way at a time: a tab in the way's own colour, then its steps across the width */}
-          <div role="tablist" aria-label="How to share it" className="mt-3 flex flex-wrap gap-2">
-            {help.ways.map((way) => {
-              const look = WAY[way.kind]
-              const active = way === chosen
-              return (
-                <button
-                  key={way.kind}
-                  role="tab"
-                  aria-selected={active}
-                  data-tab={way.kind}
-                  onClick={() => {
-                    setKind(way.kind)
-                    // the chosen way's link replaces the other on the clipboard, so a paste cannot open the wrong screen
-                    onCopy(way.link)
-                  }}
-                  className={`inline-flex items-center gap-2 rounded-full border-[1.5px] px-4 py-1.5 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
-                    active ? `border-transparent text-white ${look.button}` : `border-neutral-300 bg-white hover:border-neutral-400 ${look.ink}`
-                  }`}
-                >
-                  {look.title}
-                  <span className={`font-normal ${active ? 'text-white/85' : 'text-neutral-500'}`}>from {way.fromName}</span>
-                </button>
-              )
-            })}
-          </div>
-          <ShareCard key={chosen.kind} way={chosen} help={help} copied={copied} onCopy={onCopy} across />
-        </>
-      )}
+      <ShareSteps key={chosen.kind} way={chosen} help={help} copied={copied} onCopy={onCopy} />
 
-      <div className="mt-3 flex flex-wrap items-center gap-3">
+      <div className="mt-4 flex flex-wrap items-center gap-3">
         <button onClick={check} disabled={checking} className={button.secondary}>
           <RefreshCcw className={`size-4 ${checking ? 'animate-spin' : ''}`} />
           {checking ? 'Checking…' : 'Check on Facebook'}
@@ -1250,112 +1207,124 @@ function ShareBox({ help, copied, onCopy, onClose, onChanged }: { help: ShareHel
   )
 }
 
-// One way, as a card in its own colour: where it is sent from, a big Copy link button, and the steps
-// `across`: the tabs look, where the steps run left to right and the tab above already names the way
-function ShareCard({ way, help, copied, onCopy, across }: { way: ShareWay; help: ShareHelp; copied: string; onCopy: (value: string) => void; across?: boolean }) {
+// One way, as tiles from left to right: a number with a line running to the next one, a logo or an icon,
+// what to do in a few words, and under it the names, button or ID that step needs.
+function ShareSteps({ way, help, copied, onCopy }: { way: ShareWay; help: ShareHelp; copied: string; onCopy: (value: string) => void }) {
   const look = WAY[way.kind]
-  const B = 'font-semibold'
-  const who = (profiles: Item[], fallback: string) =>
-    profiles.length ? (
-      <b className={B}>
-        {profiles
-          .slice(0, 3)
-          .map((profile) => profile.name)
-          .join(' or ')}
-      </b>
-    ) : (
-      <b className={`${B} text-amber-700`}>{fallback}</b>
-    )
-  // the card whose link is on the clipboard is the one being followed
   const on = copied === way.link
-  let n = 0
-  const Step = ({ children }: { children: ReactNode }) =>
-    across ? (
-      // a number, a line running to the next step, and the words under it
-      <li>
-        <div className="flex items-center gap-2">
-          <span className={`inline-flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white ${look.dot}`}>{++n}</span>
-          <span aria-hidden className="h-0.5 flex-1 rounded-full bg-neutral-200" />
-        </div>
-        <div className="mt-2 pr-3">{children}</div>
-      </li>
+  // the profiles that can do a step, one under the other
+  const people = (profiles: Item[], fallback: string) =>
+    profiles.length ? (
+      <span className="flex flex-col items-start gap-1">
+        {profiles.slice(0, 3).map((profile) => (
+          <span key={profile.id} className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-neutral-300 py-0.5 pr-2.5 pl-1.5 text-xs font-semibold">
+            <User className="size-3.5 shrink-0 text-neutral-500" />
+            <span className="truncate">{profile.name}</span>
+          </span>
+        ))}
+        {profiles.length > 1 && <span className="text-[11px] text-neutral-500">any one of them</span>}
+      </span>
     ) : (
-      <li className="flex gap-2.5">
-        <span className={`mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white ${look.dot}`}>{++n}</span>
-        <span className="min-w-0 flex-1">{children}</span>
-      </li>
+      <span className="text-xs font-semibold text-amber-700">{fallback}</span>
     )
-  const copyLink = (
-    <button onClick={() => onCopy(way.link)} className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold text-white ${look.button}`}>
-      {on ? <Check className="size-3.5" strokeWidth={3} /> : <Link2 className="size-3.5" />}
-      {on ? 'Link copied' : 'Copy link'}
+  const mark = (Icon: typeof User) => (
+    <span className={`inline-flex size-9 items-center justify-center rounded-xl border-[1.5px] ${look.edge} ${look.ink}`}>
+      <Icon className="size-[18px]" />
+    </span>
+  )
+  const small = (link: string, label: string, done: string) => (
+    <button onClick={() => onCopy(link)} className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium ${copied === link ? 'border-emerald-500 text-emerald-700' : 'border-neutral-300 text-neutral-700 hover:border-blue-600 hover:text-blue-700'}`}>
+      {copied === link ? <Check className="size-3.5" strokeWidth={3} /> : <Link2 className="size-3.5" />}
+      {copied === link ? done : label}
     </button>
   )
-  return (
-    <section data-way={way.kind} data-on={on} className={across ? 'mt-4' : `rounded-xl border-[1.5px] border-t-4 bg-white p-3.5 ${look.top} ${on ? look.on : 'border-neutral-200'}`}>
-      {!across && (
-        <div className="flex items-start gap-2">
-          <div className="min-w-0 flex-1">
-            <h3 className={`text-[11px] font-bold tracking-wider uppercase ${look.ink}`}>{look.title}</h3>
-            <p className="font-semibold">from {way.fromName}</p>
-          </div>
-          {copyLink}
-        </div>
-      )}
-      <ol className={across ? 'grid gap-x-2 gap-y-4 [grid-template-columns:repeat(auto-fit,minmax(12.5rem,1fr))]' : 'mt-3 space-y-2'}>
-        <Step>Open AdsPower as {who(way.openAs, way.personal ? 'the profile that owns the account' : `an admin of ${way.fromName} (none of our profiles is one)`)}</Step>
-        <Step>
-          Paste the link in the address bar
-          {across && <span className="mt-1.5 block">{copyLink}</span>}
-        </Step>
-        {way.kind === 'request' ? (
-          <Step>
-            Press <b className={B}>Add</b>, then <b className={B}>Request access to an ad account</b>, and paste its ID <CopyId value={way.paste} copied={copied} onCopy={onCopy} />
-          </Step>
-        ) : way.personal ? (
-          <Step>
-            In the ad account's settings, add <b className={B}>{help.bm.name}</b> as a partner with its Business ID <CopyId value={way.paste} copied={copied} onCopy={onCopy} />
-          </Step>
-        ) : (
-          <Step>
-            Press <b className={B}>Assign partner</b>, choose <b className={B}>Business ID</b>, and paste {help.bm.name}'s ID <CopyId value={way.paste} copied={copied} onCopy={onCopy} />
-          </Step>
-        )}
-        <Step>
-          {way.kind === 'request' ? (
-            'Ask for full control and send'
-          ) : (
+  const tiles: { art: ReactNode; title: string; body: ReactNode }[] = [
+    {
+      art: <img src={adspower} alt="AdsPower" className="size-9 rounded-xl" />,
+      title: 'Open AdsPower as',
+      body: people(way.openAs, way.personal ? 'the profile that owns the account' : `an admin of ${way.fromName} (none of our profiles is one)`),
+    },
+    {
+      art: mark(ClipboardPaste),
+      title: 'Paste the link',
+      body: (
+        <>
+          <span className="block text-xs text-neutral-500">in the address bar</span>
+          <button onClick={() => onCopy(way.link)} className={`mt-1.5 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold text-white ${look.button}`}>
+            {on ? <Check className="size-3.5" strokeWidth={3} /> : <Link2 className="size-3.5" />}
+            {on ? 'Link copied' : 'Copy link'}
+          </button>
+        </>
+      ),
+    },
+    way.kind === 'request'
+      ? {
+          art: mark(FilePlus2),
+          title: 'Add, then Request access',
+          body: (
             <>
-              Give full control and confirm. <b className={B}>Done at once:</b> the owner is the one giving it, so {help.bm.name} does not have to accept.
+              <span className="block text-xs text-neutral-500">to an ad account, and paste its ID</span>
+              <CopyId value={way.paste} copied={copied} onCopy={onCopy} />
+            </>
+          ),
+        }
+      : {
+          art: mark(Handshake),
+          title: way.personal ? `Add ${help.bm.name} as a partner` : 'Assign partner',
+          body: (
+            <>
+              <span className="block text-xs text-neutral-500">{way.personal ? 'in the ad account’s settings, with its Business ID' : `choose Business ID and paste ${help.bm.name}’s`}</span>
+              <CopyId value={way.paste} copied={copied} onCopy={onCopy} />
+            </>
+          ),
+        },
+    way.kind === 'request'
+      ? { art: mark(ShieldCheck), title: 'Full control, then send', body: <span className="block text-xs text-neutral-500">the owner now has to accept</span> }
+      : {
+          art: mark(ShieldCheck),
+          title: 'Full control, then confirm',
+          body: (
+            <>
+              <span className="block text-xs text-neutral-500">Done at once: the owner is giving it, so nothing to accept</span>
               {way.review && (
-                <span className="mt-1 block text-xs text-neutral-500">
-                  If Facebook says a second admin of {way.fromName} must approve, that admin opens this:
-                  <button onClick={() => onCopy(way.review!)} className={`ml-1.5 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 align-middle font-medium ${copied === way.review ? 'border-emerald-500 text-emerald-700' : 'border-neutral-300 text-neutral-700 hover:border-blue-600 hover:text-blue-700'}`}>
-                    {copied === way.review ? <Check className="size-3.5" strokeWidth={3} /> : <Link2 className="size-3.5" />}
-                    {copied === way.review ? 'Review link copied' : 'Copy review link'}
-                  </button>
+                <span className="mt-1.5 block">
+                  <span className="mb-1 block text-[11px] text-neutral-400">Only if Facebook asks for a second admin:</span>
+                  {small(way.review, 'Copy review link', 'Review link copied')}
                 </span>
               )}
             </>
-          )}
-        </Step>
-        {way.accept && (
-          <Step>
-            <b className={B}>Accept it</b> as {who(way.accept.openAs, way.accept.at ? `an admin of ${way.accept.at.name}` : 'the profile that owns the account')}
-            {way.accept.at ? `, in ${way.accept.at.name}'s requests` : ', in the ad account’s settings (also under the bell in Ads Manager)'}
-            {way.accept.link && (
-              <button
-                onClick={() => onCopy(way.accept!.link!)}
-                className={`ml-2 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 align-middle text-xs font-medium ${copied === way.accept.link ? 'border-emerald-500 text-emerald-700' : 'border-neutral-300 text-neutral-700 hover:border-blue-600 hover:text-blue-700'}`}
-              >
-                {copied === way.accept.link ? <Check className="size-3.5" strokeWidth={3} /> : <Link2 className="size-3.5" />}
-                {copied === way.accept.link ? 'Accept link copied' : 'Copy accept link'}
-              </button>
-            )}
-          </Step>
-        )}
-      </ol>
-    </section>
+          ),
+        },
+  ]
+  if (way.accept) {
+    tiles.push({
+      art: mark(CheckCheck),
+      title: 'Accept it as',
+      body: (
+        <>
+          {people(way.accept.openAs, way.accept.at ? `an admin of ${way.accept.at.name}` : 'the profile that owns the account')}
+          <span className="mt-1 block text-xs text-neutral-500">{way.accept.at ? `in ${way.accept.at.name}’s requests` : 'in the ad account’s settings, or under the bell in Ads Manager'}</span>
+          {way.accept.link && <span className="mt-1.5 block">{small(way.accept.link, 'Copy accept link', 'Accept link copied')}</span>}
+        </>
+      ),
+    })
+  }
+  return (
+    <ol data-way={way.kind} data-on={on} className="mt-4 grid gap-x-3 gap-y-5 [grid-template-columns:repeat(auto-fit,minmax(12.5rem,1fr))]">
+      {tiles.map((tile, index) => (
+        <li key={tile.title}>
+          <div className="flex items-center gap-2">
+            <span className={`inline-flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white ${look.dot}`}>{index + 1}</span>
+            <span aria-hidden className="h-0.5 flex-1 rounded-full bg-neutral-200" />
+          </div>
+          <div className="mt-2.5 pr-3">
+            {tile.art}
+            <p className="mt-2 mb-1.5 font-semibold">{tile.title}</p>
+            {tile.body}
+          </div>
+        </li>
+      ))}
+    </ol>
   )
 }
 
@@ -1366,7 +1335,7 @@ function CopyId({ value, copied, onCopy }: { value: string; copied: string; onCo
     <button
       onClick={() => onCopy(value)}
       aria-label={`Copy ${value}`}
-      className={`ml-1 inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 align-middle text-[13px] font-semibold tabular-nums ${done ? 'border-emerald-500 text-emerald-700' : 'border-neutral-300 hover:border-blue-600 hover:text-blue-700'}`}
+      className={`mt-1 inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 align-middle text-[13px] font-semibold tabular-nums ${done ? 'border-emerald-500 text-emerald-700' : 'border-neutral-300 hover:border-blue-600 hover:text-blue-700'}`}
     >
       {value}
       {done ? <Check className="size-3.5" strokeWidth={3} /> : <Copy className="size-3.5 text-neutral-400" />}
