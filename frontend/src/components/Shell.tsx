@@ -6,6 +6,7 @@ import {
   Gavel,
   IdCard,
   LayoutDashboard,
+  LayoutGrid,
   LogOut,
   Mail,
   Network,
@@ -21,16 +22,18 @@ import { useAuth } from '../auth'
 import { WorkspaceProvider } from '../data'
 import { Tip } from './ui'
 
-const NAV: { to: string; label: string; icon: LucideIcon }[] = [
+// `group` puts a small heading above the first entry that carries it
+const NAV: { to: string; label: string; icon: LucideIcon; group?: string }[] = [
   { to: '/', label: 'Overview', icon: LayoutDashboard },
   { to: '/products', label: 'Products', icon: Package },
   { to: '/manage', label: 'Manage', icon: SlidersHorizontal },
   { to: '/schedules', label: 'Schedules', icon: Clock },
   { to: '/rules', label: 'Rules', icon: Gavel },
-  { to: '/infrastructure', label: 'Infrastructure', icon: Network },
-  { to: '/profile-hub', label: 'Profile Hub', icon: IdCard },
-  { to: '/emails', label: 'Emails', icon: Mail },
-  { to: '/users', label: 'Users', icon: Users },
+  { to: '/primary-setup', label: 'Primary Setup', icon: LayoutGrid, group: 'FB assets' },
+  { to: '/infrastructure', label: 'Infrastructure', icon: Network, group: 'FB assets' },
+  { to: '/profile-hub', label: 'Profile Hub', icon: IdCard, group: 'FB assets' },
+  { to: '/emails', label: 'Emails', icon: Mail, group: 'FB assets' },
+  { to: '/users', label: 'Users', icon: Users, group: 'Team' },
 ]
 
 const EDITOR_NAV: typeof NAV = [{ to: '/videos', label: 'My videos', icon: Clapperboard }]
@@ -84,7 +87,18 @@ export function Shell() {
         </div>
 
         <nav className="flex-1 space-y-0.5 overflow-y-auto px-2 py-2">
-          {nav.map(({ to, label, icon: Icon }) => {
+          {nav.map(({ to, label, icon: Icon, group }, index) => {
+            // a heading where a group starts (a thin line when the sidebar is collapsed)
+            const heading =
+              group && group !== nav[index - 1]?.group ? (
+                collapsed ? (
+                  <div key={`${to}-group`} aria-hidden className="mx-2 my-2 border-t border-neutral-200" />
+                ) : (
+                  <p key={`${to}-group`} className="px-2.5 pt-4 pb-1 text-xs font-semibold tracking-wide text-neutral-500 uppercase">
+                    {group}
+                  </p>
+                )
+              ) : null
             const link = (
               <NavLink
                 key={to}
@@ -101,13 +115,14 @@ export function Shell() {
                 {!collapsed && <span className="truncate">{label}</span>}
               </NavLink>
             )
-            return collapsed ? (
+            const entry = collapsed ? (
               <Tip key={to} label={label} side="right">
                 {link}
               </Tip>
             ) : (
               link
             )
+            return heading ? [heading, entry] : entry
           })}
         </nav>
 

@@ -71,6 +71,8 @@ export const profiles = sqliteTable('profiles', {
   phoneNumber: text('phone_number'),
   // who the profile was bought from; a free tag the staff fill in
   supplier: text('supplier'),
+  // JSON: business manager record id -> the roles Facebook says this profile has there (e.g. ["ADMIN"]); written by the profile sync
+  bmRoles: text('bm_roles'),
   ...timestamps,
 })
 
@@ -175,6 +177,15 @@ export const pixels = sqliteTable(
     index('idx_pixels_owner_bm_id').on(t.ownerBmId),
   ],
 )
+
+// A saved "Primary Setup": which profiles, business managers and ad accounts are meant to work together,
+// and which pages and pixels they all need. `slots` is JSON of record ids; the page works everything else out.
+export const fbSetups = sqliteTable('fb_setups', {
+  id: id(),
+  name: text('name'),
+  slots: text('slots'),
+  ...timestamps,
+})
 
 export const masterProfile = sqliteTable(
   'master_profile',

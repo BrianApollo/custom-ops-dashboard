@@ -10,6 +10,7 @@ import { Login } from "./pages/Login";
 import { Manage } from "./pages/Manage";
 import { Overview } from "./pages/Overview";
 import { CampaignLauncher } from "./pages/launcher/CampaignLauncher";
+import { PrimarySetup } from "./pages/PrimarySetup";
 import { Products } from "./pages/Products";
 import { ProfileHub } from "./pages/ProfileHub";
 import { Rules } from "./pages/Rules";
@@ -44,6 +45,7 @@ function Dashboard() {
           <Route path="schedules" element={<Schedules />} />
           <Route path="campaigns/:id" element={<CampaignView />} />
           <Route path="rules" element={<Rules />} />
+          <Route path="primary-setup" element={<PrimarySetup />} />
           <Route path="infrastructure" element={<Infrastructure />} />
           <Route path="profile-hub" element={<ProfileHub />} />
           <Route path="emails" element={<Emails />} />

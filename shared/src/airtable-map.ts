@@ -133,6 +133,7 @@ export const TABLES: TableMapping[] = [
       'FB Email Source': text('fb_email_source'),
       'Mailbox Email': text('mailbox_email'),
       'Phone Number': text('phone_number'),
+      'BM Roles': d1Only('bm_roles'),
       Supplier: text('supplier'),
       'SOP 7 Screenshot': attachment('sop_7_screenshot'),
       'SOP 8 Screenshot': attachment('sop_8_screenshot'),
@@ -236,6 +237,14 @@ export const TABLES: TableMapping[] = [
       Name: text('name'),
       'Profile Record': fk('profile_id', 'profiles'),
       'Profile Name (from Profile Record)': computed,
+    },
+  },
+  {
+    airtableName: 'FB Setups',
+    d1Table: 'fb_setups',
+    fields: {
+      Name: d1Only('name'),
+      Slots: d1Only('slots'),
     },
   },
   {

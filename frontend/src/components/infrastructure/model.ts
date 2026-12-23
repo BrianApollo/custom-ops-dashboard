@@ -31,7 +31,7 @@ export const KINDS: Record<Kind, KindMeta> = {
     syncedField: 'Last Sync',
     icon: User,
     fields:
-      'Profile ID,Profile Name,Profile Status,Permanent Token End Date,Token Valid,Last Sync,Hidden,Profile Email,Profile Link,Profile Review Date,Linked BM,Linked Pages,hasToken',
+      'Profile ID,Profile Name,Profile Status,Permanent Token End Date,Token Valid,Last Sync,Hidden,Profile Email,Profile Link,Profile Review Date,Linked BM,Linked Pages,BM Roles,hasToken',
   },
   bm: {
     table: 'business_managers',

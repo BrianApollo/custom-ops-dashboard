@@ -232,6 +232,14 @@ async function syncWithToken(profileId: string, actorId: string | null) {
           appendLinkStatement(BM_PROFILES, id, [profileId]),
         ]
       })
+      // the role this profile holds in each business (admin or employee), kept on the profile for the Primary Setup page;
+      // businesses not seen this time keep what was stored
+      const roles = Object.fromEntries(
+        businesses.flatMap((b) => (Array.isArray(b.permitted_roles) ? [[bms.idOf(b.id), b.permitted_roles as string[]]] : [])),
+      )
+      if (Object.keys(roles).length) {
+        statements.push(sql(`UPDATE profiles SET bm_roles = json_patch(coalesce(bm_roles, '{}'), ?) WHERE id = ?`, JSON.stringify(roles), profileId))
+      }
       if (statements.length) await batch(statements)
       counts.bms = businesses.length
       log.push({ message: `Found ${businesses.length} Business Manager(s)`, level: 'success' })
