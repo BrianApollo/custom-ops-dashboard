@@ -62,7 +62,7 @@ export function Shell() {
   }
 
   return (
-    <div className="flex min-h-screen bg-neutral-50 text-neutral-900">
+    <div className="flex min-h-screen bg-white text-neutral-900">
       <aside
         className={`sticky top-0 flex h-screen shrink-0 flex-col border-r border-neutral-200 bg-white ${collapsed ? 'w-14' : 'w-56'}`}
       >
