@@ -297,14 +297,16 @@ export function todos(r: Resolved): Todo[] {
 // staff everything they need to do it by hand in a few clicks (Jay, 2026-12-24): a link that opens the right
 // screen of Business Settings, which business it is sent from, which profile to open in AdsPower, the id to
 // paste there, and where it is accepted.
-// Two ways, the request first because it is sent from our own business:
+// Two ways, always both, and staff choose (Jay, 2026-12-24):
 // `request`: the business that wants the account asks for it; then the account's owner accepts.
-// `give`: the business that owns the account hands it over (no accepting). Only offered when the account has an
-//         owning business and one of our profiles is an admin of it.
+// `send`: whoever holds the account hands it over, with nothing to accept: the owning business, or for a
+//         personal ad account the profile that owns it.
 export interface ShareWay {
-  kind: 'request' | 'give'
-  // the business it is sent from, and its admins among our profiles (any one of them can do it)
-  from: Item
+  kind: 'request' | 'send'
+  // where it is sent from, in words (a business, or the profile that owns a personal account), and which of our
+  // profiles can do it (any one of them); `personal` = sent from a profile's own ad account settings
+  fromName: string
+  personal?: boolean
   openAs: Item[]
   link: string
   // what to paste on Facebook's screen
@@ -337,11 +339,12 @@ export function shareHelp(data: Data, r: Resolved, account: Item, bm: Item): Sha
   const ownerAdmins = owner?.fbId ? adminsOf(owner) : []
   const plain = (name: string) => name.toLowerCase().replace(/[^a-z0-9 ]/g, '').trim()
   const personalOwner = owner ? undefined : data.profiles.find((profile) => plain(profile.name).length > 3 && plain(account.name).includes(plain(profile.name)))
+  const accountSettings = `https://adsmanager.facebook.com/adsmanager/manage/ad_account_settings/ad_account_setup?act=${account.fbId}`
   // what follows # is not sent to Facebook: it only keeps the id to paste in sight, in the address bar
   const ways: ShareWay[] = [
     {
       kind: 'request',
-      from: bm,
+      fromName: bm.name,
       openAs: adminsOf(bm),
       link: `${SETTINGS}/ad_accounts?business_id=${bm.fbId}#request-${account.fbId}`,
       paste: account.fbId,
@@ -350,17 +353,27 @@ export function shareHelp(data: Data, r: Resolved, account: Item, bm: Item): Sha
         : // A personal ad account has no business: the request waits on the account itself and the profile that
           // owns it accepts (seen 2026-12-24: Caden Dugue's account showed KF BM 01 as CLIENT_RESPONSE_PENDING).
           // The owner is not stored, so it is the profile the account is named after, when there is one.
-          { openAs: personalOwner ? [personalOwner] : [], link: `https://adsmanager.facebook.com/adsmanager/manage/ad_account_settings/ad_account_setup?act=${account.fbId}` },
+          { openAs: personalOwner ? [personalOwner] : [], link: accountSettings },
     },
   ]
-  if (owner?.fbId && ownerAdmins.length) {
-    ways.push({
-      kind: 'give',
-      from: owner,
-      openAs: ownerAdmins,
-      link: `${SETTINGS}/ad_accounts?business_id=${owner.fbId}&selected_asset_id=${account.fbId}&selected_asset_type=ad-account#share-to-${bm.fbId}`,
-      paste: bm.fbId,
-    })
-  }
+  ways.push(
+    owner?.fbId
+      ? {
+          kind: 'send',
+          fromName: owner.name,
+          // may be empty: the steps then say that none of our profiles is an admin of the owner
+          openAs: ownerAdmins,
+          link: `${SETTINGS}/ad_accounts?business_id=${owner.fbId}&selected_asset_id=${account.fbId}&selected_asset_type=ad-account#share-to-${bm.fbId}`,
+          paste: bm.fbId,
+        }
+      : {
+          kind: 'send',
+          personal: true,
+          fromName: personalOwner ? `the profile ${personalOwner.name}` : 'the profile that owns the account',
+          openAs: personalOwner ? [personalOwner] : [],
+          link: `${accountSettings}#share-to-${bm.fbId}`,
+          paste: bm.fbId,
+        },
+  )
   return { account, bm, ownerBm: owner?.fbId ? owner : undefined, ownerProfile: personalOwner, ways }
 }

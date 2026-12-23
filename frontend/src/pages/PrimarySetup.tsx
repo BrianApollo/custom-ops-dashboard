@@ -1,5 +1,5 @@
 import { ArrowLeftRight, Check, ChevronDown, Link2, Plus, RefreshCcw, ShieldCheck, Trash2, X } from 'lucide-react'
-import { Popover } from 'radix-ui'
+import { Popover, ToggleGroup } from 'radix-ui'
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useAuth } from '../auth'
 import {
@@ -876,6 +876,8 @@ function LevelTable({ r, data, n, level }: { r: Resolved; data: Data; n: number;
   const [plan, setPlan] = useState(false)
   // the share whose link was copied last: its steps stay on screen until closed
   const [help, setHelp] = useState<ShareHelp>()
+  // which way the staff member prefers; it stays chosen from one share to the next
+  const [wayKind, setWayKind] = useState<ShareWay['kind']>('request')
   const [copied, setCopied] = useState('')
   async function copy(value: string) {
     try {
@@ -940,11 +942,31 @@ function LevelTable({ r, data, n, level }: { r: Resolved; data: Data; n: number;
               <X className="size-4" />
             </button>
           </div>
-          <div className="mt-2 grid gap-3 lg:grid-cols-2">
+          <ToggleGroup.Root
+            type="single"
+            value={wayKind}
+            onValueChange={(value) => {
+              if (!value) return
+              setWayKind(value as ShareWay['kind'])
+              // the chosen way's link replaces the other on the clipboard, so a paste cannot open the wrong screen
+              const way = help.ways.find((other) => other.kind === value)
+              if (way) void copy(way.link)
+            }}
+            aria-label="How to share it"
+            className="mt-2.5 inline-flex rounded-lg border border-neutral-300 p-0.5"
+          >
             {help.ways.map((way) => (
+              <ToggleGroup.Item key={way.kind} value={way.kind} className="rounded-md px-3 py-1 text-sm text-neutral-600 data-[state=on]:bg-blue-700 data-[state=on]:font-medium data-[state=on]:text-white">
+                {way.kind === 'request' ? 'Request it' : 'Send it'}
+                <span className="ml-1.5 text-xs opacity-80">from {way.fromName}</span>
+              </ToggleGroup.Item>
+            ))}
+          </ToggleGroup.Root>
+          {help.ways
+            .filter((way) => way.kind === wayKind)
+            .map((way) => (
               <ShareSteps key={way.kind} way={way} help={help} copied={copied} onCopy={copy} />
             ))}
-          </div>
         </div>
       )}
       {n === 3 && (
@@ -954,8 +976,8 @@ function LevelTable({ r, data, n, level }: { r: Resolved; data: Data; n: number;
           rows={r.allAccounts}
           onShare={(share) => {
             setHelp(share)
-            // the first way's link is on the clipboard straight away; the other has its own button
-            void copy(share.ways[0].link)
+            // the chosen way's link is on the clipboard straight away
+            void copy((share.ways.find((way) => way.kind === wayKind) ?? share.ways[0]).link)
           }}
           groups={[
             {
@@ -1016,25 +1038,27 @@ function ShareSteps({ way, help, copied, onCopy }: { way: ShareWay; help: ShareH
     </button>
   )
   return (
-    <section data-way={way.kind} className="rounded-lg border border-neutral-200 px-3.5 py-3">
-      <h3 className="text-[11px] font-bold tracking-wider text-neutral-500 uppercase">{way.kind === 'request' ? 'Request it' : 'Or give it'}</h3>
-      <p className="mt-0.5 font-semibold">
-        Send from {way.from.name}
-        {way.kind === 'give' && <span className="font-normal text-neutral-500"> (owns the account, nothing to accept)</span>}
-      </p>
-      <ol className="mt-2 list-decimal space-y-1.5 pl-5">
-        <li>Open AdsPower as {names(way.openAs, way.from.name)}</li>
+    <section data-way={way.kind} className="mt-2.5 max-w-3xl">
+      <ol className="list-decimal space-y-1.5 pl-5">
+        <li>
+          Open AdsPower as{' '}
+          {way.openAs.length ? names(way.openAs, way.fromName) : way.personal ? <b className={`${B} text-amber-700`}>the profile that owns the account</b> : names(way.openAs, way.fromName)}
+        </li>
         <li>Paste the link in the address bar {copyLink(way.link)}</li>
         {way.kind === 'request' ? (
           <li>
             Press <b className={B}>Add</b>, then <b className={B}>Request access to an ad account</b>, and paste the ad account ID <CopyId value={way.paste} copied={copied} onCopy={onCopy} />
+          </li>
+        ) : way.personal ? (
+          <li>
+            In the ad account's settings, add <b className={B}>{help.bm.name}</b> as a partner with its Business ID <CopyId value={way.paste} copied={copied} onCopy={onCopy} />
           </li>
         ) : (
           <li>
             Press <b className={B}>Assign partner</b>, choose <b className={B}>Business ID</b>, and paste {help.bm.name}'s ID <CopyId value={way.paste} copied={copied} onCopy={onCopy} />
           </li>
         )}
-        <li>{way.kind === 'request' ? 'Ask for full control and send' : 'Give full control and confirm'}</li>
+        <li>{way.kind === 'request' ? 'Ask for full control and send' : 'Give full control and confirm. Nothing to accept.'}</li>
         {way.accept && (
           <li>
             <b className={B}>Accept it:</b>{' '}
