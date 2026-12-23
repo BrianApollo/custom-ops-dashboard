@@ -1130,10 +1130,10 @@ function ShareBox({ help, copied, onCopy, onClose, onChanged }: { help: ShareHel
   }
 
   const RESULT = {
-    connected: { text: `Done. ${help.account.name} is in ${help.bm.name}.`, look: 'border-emerald-500 text-emerald-700' },
-    pending: { text: 'The request is on Facebook, waiting to be accepted.', look: 'border-blue-500 text-blue-700' },
-    none: { text: 'Not on Facebook yet.', look: 'border-neutral-300 text-neutral-700' },
-    unknown: { text: 'Could not check.', look: 'border-amber-400 text-amber-700' },
+    connected: { text: 'Done', look: 'border-emerald-500 text-emerald-700' },
+    pending: { text: 'Waiting to be accepted', look: 'border-violet-500 text-violet-700' },
+    none: { text: 'Not there yet', look: 'border-neutral-300 text-neutral-700' },
+    unknown: { text: 'Could not check', look: 'border-amber-400 text-amber-700' },
   }
   return (
     <div role="status" className="mb-3 w-0 min-w-full rounded-2xl border-[1.5px] border-neutral-300 bg-white p-4 text-sm shadow-sm">
@@ -1190,18 +1190,20 @@ function ShareBox({ help, copied, onCopy, onClose, onChanged }: { help: ShareHel
       <ShareSteps key={chosen.kind} way={chosen} help={help} copied={copied} onCopy={onCopy} />
 
       <div className="mt-4 flex flex-wrap items-center gap-3">
-        <button onClick={check} disabled={checking} className={button.secondary}>
-          <RefreshCcw className={`size-4 ${checking ? 'animate-spin' : ''}`} />
-          {checking ? 'Checking…' : 'Check on Facebook'}
-        </button>
+        <Tip label="Looks on Facebook at this one share only">
+          <button onClick={check} disabled={checking} className={button.secondary}>
+            <RefreshCcw className={`size-4 ${checking ? 'animate-spin' : ''}`} />
+            {checking ? 'Checking…' : 'Check'}
+          </button>
+        </Tip>
         {result ? (
           <span data-check={result.state} className={`inline-flex items-center gap-1.5 rounded-full border-[1.5px] px-3 py-1 font-medium ${RESULT[result.state].look}`}>
             {result.state === 'connected' && <Check className="size-4" strokeWidth={3} />}
             {RESULT[result.state].text}
-            {result.state === 'unknown' && result.detail ? ` ${result.detail}` : ''}
+            {result.state === 'unknown' && result.detail ? `: ${result.detail}` : ''}
           </span>
         ) : (
-          <span className="text-xs text-neutral-500">Press it when you are done: it looks at this one share only.</span>
+          <span className="text-xs text-neutral-500">when done</span>
         )}
       </div>
     </div>
