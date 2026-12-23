@@ -332,6 +332,9 @@ export interface ShareWay {
   paste: string
   // a request has to be accepted: in which business (none for a personal account), by whom, and where
   accept?: { at?: Item; openAs: Item[]; link?: string }
+  // Sending needs no acceptance, but Facebook sometimes asks a second admin of the OWNING business to approve
+  // it (its docs: `requires_admin_approval`); this is where that admin does so
+  review?: string
 }
 export interface ShareHelp {
   account: Item
@@ -395,6 +398,7 @@ export function shareHelp(data: Data, r: Resolved, account: Item, bm: Item): Sha
           openAs: ownerAdmins,
           link: `${SETTINGS}/ad_accounts?business_id=${owner.fbId}&selected_asset_id=${account.fbId}&selected_asset_type=ad-account#share-to-${bm.fbId}`,
           paste: bm.fbId,
+          review: `https://business.facebook.com/settings/requests/admin_reviews?business_id=${owner.fbId}`,
         }
       : {
           kind: 'send',
@@ -405,6 +409,10 @@ export function shareHelp(data: Data, r: Resolved, account: Item, bm: Item): Sha
           paste: bm.fbId,
         },
   )
+  // Option 1 is Send when a business owns the account (Jay, 2026-12-24): it lands at once. For a personal ad
+  // account the request stays first: it is the way known to work (Caden Dugue's, the same day), while sending
+  // from a personal account's settings is not confirmed.
+  if (owner?.fbId) ways.reverse()
   return {
     account,
     bm,
