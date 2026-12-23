@@ -14,6 +14,7 @@ import {
   parseSlots,
   profileHasPage,
   progress,
+  reaches,
   resolve,
   roleIn,
   ROWS,
@@ -776,6 +777,10 @@ function ToConnect({ r, onWait }: { r: Resolved; onWait: (a: Item, b: Item) => v
           ]}
         />
       )}
+      {/* reach, whatever the route: can this profile get to this ad account at all */}
+      {r.allProfiles.length > 0 && r.allAccounts.length > 0 && (
+        <Grid title="Ad accounts – Profiles, any route" rows={r.allAccounts} groups={[{ kind: 'profile', columns: r.allProfiles, cell: (account, profile) => ({ ok: reaches(profile, account) }) }]} />
+      )}
       {list.length === 0 ? (
         <p className="mt-4 text-sm text-emerald-700">Everything in this setup is connected.</p>
       ) : (
@@ -818,7 +823,8 @@ interface GridGroup {
 }
 
 // A cross is a button: tap it once the share has been sent and it becomes a clock; tap the clock to undo.
-function Grid({ title, rows, groups, waiting, onWait }: { title: string; rows: Item[]; groups: GridGroup[]; waiting: Set<string>; onWait: (row: Item, column: Item) => void }) {
+// A table without `onWait` (reach by any route) has plain crosses: there is no single share to send.
+function Grid({ title, rows, groups, waiting, onWait }: { title: string; rows: Item[]; groups: GridGroup[]; waiting?: Set<string>; onWait?: (row: Item, column: Item) => void }) {
   const shown = groups.filter((group) => group.columns.length)
   // the first column of every group after the first carries the dividing line
   const columns = shown.flatMap((group, g) => group.columns.map((column, c) => ({ group, column, divide: g > 0 && c === 0 })))
@@ -859,7 +865,7 @@ function Grid({ title, rows, groups, waiting, onWait }: { title: string; rows: I
               </th>
               {columns.map(({ group, column, divide }) => {
                 const cell = group.cell(row, column)
-                const wait = !cell.ok && waiting.has(pairKey(row.id, column.id))
+                const wait = !cell.ok && !!waiting?.has(pairKey(row.id, column.id))
                 return (
                   <td key={column.key} className={`px-4 py-2 whitespace-nowrap ${divide ? LINE : ''}`}>
                     {cell.ok ? (
@@ -868,6 +874,10 @@ function Grid({ title, rows, groups, waiting, onWait }: { title: string; rows: I
                           <Check className="size-4" strokeWidth={3.5} aria-label="Connected" />
                         </span>
                         {cell.label}
+                      </span>
+                    ) : !onWait ? (
+                      <span className="inline-flex size-7 items-center justify-center rounded-full bg-red-100 text-red-600">
+                        <X className="size-4" strokeWidth={3.5} aria-label="Cannot reach" />
                       </span>
                     ) : (
                       <Tip label={wait ? 'Sent. Tap if it was not' : 'Tap once the share is sent'}>
