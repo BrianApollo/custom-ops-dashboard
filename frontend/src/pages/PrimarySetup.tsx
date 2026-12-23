@@ -1,4 +1,4 @@
-import { ArrowLeftRight, ArrowRight, BadgeCheck, Check, CheckCheck, ChevronDown, ClipboardPaste, Copy, FilePlus2, Handshake, Lightbulb, Link2, Plus, RefreshCcw, ShieldCheck, Star, Trash2, User, UserPlus, X } from 'lucide-react'
+import { ArrowLeftRight, ArrowRight, BadgeCheck, Check, CheckCheck, ChevronDown, ClipboardPaste, Clock, Copy, FilePlus2, Handshake, Lightbulb, Link2, Plus, RefreshCcw, ShieldCheck, Star, Trash2, User, UserPlus, X } from 'lucide-react'
 import { Popover } from 'radix-ui'
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useAuth } from '../auth'
@@ -12,7 +12,9 @@ import {
   isDown,
   levels,
   linksOf,
+  parsePending,
   parseSlots,
+  pendingKey,
   profileHasPage,
   progress,
   reaches,
@@ -89,6 +91,8 @@ interface AssignResult {
 interface SyncCounts {
   errors: number
 }
+// what Facebook said is waiting, and how a check's answer is remembered
+const Waiting = createContext<{ map: Record<string, string>; note: (key: string, status: string | undefined) => void }>({ map: {}, note: () => {} })
 // what each profile is used for (Master, RedTrack, Re:amaze), for the small marks beside its name
 const Roles = createContext<(item: Item) => Role[]>(() => [])
 
@@ -113,6 +117,8 @@ export function PrimarySetup() {
   const setups = useRecords('fb_setups', { fields: 'Name,Slots' })
   const [currentId, setCurrentId] = useState(() => localStorage.getItem(CURRENT_KEY) ?? '')
   const [slots, setSlots] = useState<Slots>(EMPTY)
+  // what Facebook said is waiting (an invite or a request sent but not accepted), by "<item id>|<bm id>"
+  const [pending, setPending] = useState<Record<string, string>>({})
   // the setup `slots` was read from: for one render after switching, `current` is already the next one
   const [loadedId, setLoadedId] = useState('')
   const [name, setName] = useState('')
@@ -136,6 +142,7 @@ export function PrimarySetup() {
   useEffect(() => {
     if (!current) return
     setSlots(parseSlots(current.fields.Slots))
+    setPending(parsePending(current.fields.Slots))
     setLoadedId(current.id)
     setName(text(current, 'Name'))
     setConfirmDelete(false)
@@ -203,14 +210,15 @@ export function PrimarySetup() {
     else setNotice((err as Error).message)
   }
 
-  async function save(next: Slots) {
+  async function save(next: Slots, waiting: Record<string, string> = pending) {
     if (!current) return
     setSlots(next)
+    setPending(waiting)
     setNotice('')
     try {
       await api(`/data/fb_setups/${current.id}`, {
         method: 'PATCH',
-        body: { fields: { Slots: JSON.stringify(next) } },
+        body: { fields: { Slots: JSON.stringify({ ...next, pending: waiting }) } },
       })
       setups.reload()
     } catch (err) {
@@ -220,6 +228,14 @@ export function PrimarySetup() {
 
   const add = (key: SlotKey, id: string) => id && !slots[key].includes(id) && void save({ ...slots, [key]: [...slots[key], id] })
   const remove = (key: SlotKey, id: string) => void save({ ...slots, [key]: slots[key].filter((other) => other !== id) })
+
+  function noteWaiting(key: string, status: string | undefined) {
+    if ((pending[key] ?? undefined) === status) return
+    const next = { ...pending }
+    if (status) next[key] = status
+    else delete next[key]
+    void save(slots, next)
+  }
 
   async function setTool(tool: Tool, profileId: string | undefined) {
     if (!data) return
@@ -346,15 +362,23 @@ export function PrimarySetup() {
         failed.push(`${profile.name}: ${(err as Error).message}`)
       }
     }
+    // what was waiting is looked at again, one call each, so a refresh shows where it stands
+    const waiting = { ...pending }
+    for (const key of Object.keys(waiting)) {
+      const [itemId, bmId] = key.split('|')
+      try {
+        const answer = data?.byKey.get(`profile:${itemId}`)
+          ? await api<{ state: string; detail?: string }>('/facebook/members/check', { method: 'POST', body: { profileId: itemId, bmId } })
+          : await api<{ state: string; detail?: string }>('/facebook/shares/check', { method: 'POST', body: { adAccountId: itemId, bmId, profileIds: [] } })
+        if (answer.state === 'pending') waiting[key] = answer.detail || 'PENDING'
+        else if (answer.state !== 'unknown') delete waiting[key]
+      } catch (err) {
+        if (stop(err)) return
+      }
+    }
     syncing.current = false
-    setSync({
-      total: profiles.length,
-      synced,
-      step: steps,
-      steps,
-      given,
-      failed,
-    })
+    setSync({ total: profiles.length, synced, step: steps, steps, given, failed })
+    if (JSON.stringify(waiting) !== JSON.stringify(pending)) void save(slots, waiting)
     reload()
   }
 
@@ -414,6 +438,7 @@ export function PrimarySetup() {
   const markOf = (item: Item): Mark | undefined => (pickedItem ? (marks.get(item.key) ?? 'other') : undefined)
 
   return (
+    <Waiting.Provider value={{ map: pending, note: noteWaiting }}>
     <Roles.Provider value={(item) => rolesOf(data, item)}>
       <div className="flex flex-wrap items-center gap-2">
         {/* every setup side by side, each with its own ring; the open one is the title and can be renamed */}
@@ -571,6 +596,7 @@ export function PrimarySetup() {
 
       {level && <LevelTable r={r} data={data} n={level} level={steps[level - 1]} onChanged={reload} />}
     </Roles.Provider>
+    </Waiting.Provider>
   )
 }
 
@@ -1146,6 +1172,7 @@ interface ShareCheck {
 // across the width, and a button that asks Facebook about this one share (no whole sync).
 function ShareBox({ help, copied, onCopy, onClose, onChanged, lead }: { help: ShareHelp; copied: string; onCopy: (value: string) => void; onClose: () => void; onChanged: () => void; lead?: ReactNode }) {
   const { expire } = useAuth()
+  const waiting = useContext(Waiting)
   const [checking, setChecking] = useState(false)
   const [result, setResult] = useState<ShareCheck>()
   const [kind, setKind] = useState<ShareWay['kind']>()
@@ -1166,6 +1193,8 @@ function ShareBox({ help, copied, onCopy, onClose, onChanged, lead }: { help: Sh
           ? await api<ShareCheck>('/facebook/members/check', { method: 'POST', body: { profileId: help.item.id, bmId: help.bm.id } })
           : await api<ShareCheck>('/facebook/shares/check', { method: 'POST', body: { adAccountId: help.item.id, bmId: help.bm.id, profileIds } })
       setResult(answer)
+      // remembered on the setup, so the table shows "waiting" after a refresh too
+      if (answer.state !== 'unknown') waiting.note(pendingKey(help.item, help.bm), answer.state === 'pending' ? answer.detail || 'PENDING' : undefined)
       // connected: the server has written the link, so the cross becomes a tick on reload
       if (answer.state === 'connected') onChanged()
     } catch (err) {
@@ -1490,6 +1519,7 @@ function Grid({
   onShare?: (share: ShareHelp) => void
   onOptions?: (row: Item, column: Item) => void
 }) {
+  const waitingMap = useContext(Waiting).map
   const shown = groups.filter((group) => group.columns.length)
   // the first column of every group after the first carries the dividing line
   const columns = shown.flatMap((group, g) =>
@@ -1555,9 +1585,19 @@ function Grid({
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-2">
-                        <span className="inline-flex size-7 items-center justify-center rounded-full bg-red-100 text-red-600">
-                          <X className="size-4" strokeWidth={3.5} aria-label="Not connected" />
-                        </span>
+                        {cell.share && waitingMap[pendingKey(cell.share.item, cell.share.bm)] ? (
+                          // read from Facebook by a check, not tapped: an invite or request that is sent and not accepted
+                          <span data-waiting className="inline-flex items-center gap-1.5 text-xs font-semibold text-violet-700">
+                            <span className="inline-flex size-7 items-center justify-center rounded-full bg-violet-100">
+                              <Clock className="size-4" strokeWidth={3} aria-label="Waiting" />
+                            </span>
+                            {waitingMap[pendingKey(cell.share.item, cell.share.bm)] === 'PENDING_INTEGRITY_REVIEW' ? 'Needs approval' : 'Sent'}
+                          </span>
+                        ) : (
+                          <span className="inline-flex size-7 items-center justify-center rounded-full bg-red-100 text-red-600">
+                            <X className="size-4" strokeWidth={3.5} aria-label="Not connected" />
+                          </span>
+                        )}
                         {cell.share && onShare && (
                           <button
                             onClick={() => onShare(cell.share!)}

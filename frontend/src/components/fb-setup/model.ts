@@ -58,6 +58,20 @@ export function parseSlots(raw: unknown): Slots {
   return Object.fromEntries((Object.keys(EMPTY) as (keyof Slots)[]).map((key) => [key, list(key)])) as unknown as Slots
 }
 
+// What Facebook itself said is waiting, kept beside the slots in the same saved JSON under `pending`:
+// "<item id>|<bm id>" -> Facebook's status (PENDING_INTEGRITY_REVIEW = another admin must approve first; anything
+// else = sent, not accepted yet). Only ever written from an answer of the check routes, never by a tap.
+export const pendingKey = (item: Item, bm: Item) => `${item.id}|${bm.id}`
+export function parsePending(raw: unknown): Record<string, string> {
+  try {
+    const value = typeof raw === 'string' && raw ? (JSON.parse(raw) as { pending?: unknown }).pending : undefined
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+    return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
+  } catch {
+    return {}
+  }
+}
+
 // a link field is a list of record ids; an owner is a single one
 function ids(item: Item, field: string): string[] {
   const value = item.record.fields[field]
