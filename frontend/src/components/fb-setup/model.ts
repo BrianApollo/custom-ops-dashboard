@@ -436,6 +436,9 @@ export function inviteHelp(data: Data, r: Resolved, profile: Item, bm: Item): Sh
         link: `${SETTINGS}/business_users?business_id=${bm.fbId}`,
         paste: email.includes('@') ? email : '',
         accept: { openAs: [profile], who: profile.name, where: 'from the invite email' },
+        // Facebook may hold the invite until ANOTHER full-control admin of the business approves it; the email is
+        // only sent after that (seen 2026-12-24 on KF BM 01: "Invitation request sent for approval")
+        review: `https://business.facebook.com/settings/requests/admin_reviews?business_id=${bm.fbId}`,
       },
     ],
   }

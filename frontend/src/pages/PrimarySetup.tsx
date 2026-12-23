@@ -1177,7 +1177,8 @@ function ShareBox({ help, copied, onCopy, onClose, onChanged, lead }: { help: Sh
 
   const RESULT = {
     connected: { text: 'Done', look: 'border-emerald-500 text-emerald-700' },
-    pending: { text: 'Waiting to be accepted', look: 'border-violet-500 text-violet-700' },
+    // Facebook says what an invite is waiting for
+    pending: { text: result?.detail === 'PENDING_INTEGRITY_REVIEW' ? `Needs another admin of ${help.bm.name} to approve` : 'Waiting to be accepted', look: 'border-violet-500 text-violet-700' },
     none: { text: 'Not there yet', look: 'border-neutral-300 text-neutral-700' },
     unknown: { text: 'Could not check', look: 'border-amber-400 text-amber-700' },
   }
@@ -1387,7 +1388,16 @@ function ShareSteps({ way, help, copied, onCopy }: { way: ShareWay; help: ShareH
           ),
         },
     way.kind === 'invite'
-      ? { art: mark(ShieldCheck), title: 'Full control, then send', body: <span className="block text-xs text-neutral-500">the invite goes to that email</span> }
+      ? {
+          art: mark(ShieldCheck),
+          title: 'Full control, then send',
+          body: (
+            <>
+              <span className="block text-xs text-neutral-500">if it asks for approval, another admin opens this first</span>
+              {way.review && <span className="mt-1 block">{small(way.review, 'Copy approve link', 'Approve link copied')}</span>}
+            </>
+          ),
+        }
       : way.kind === 'request'
       ? { art: mark(ShieldCheck), title: 'Full control, then send', body: <span className="block text-xs text-neutral-500">the owner now has to accept</span> }
       : { art: mark(ShieldCheck), title: 'Full control, then confirm', body: <span className="block text-xs text-neutral-500">that is the last click</span> },

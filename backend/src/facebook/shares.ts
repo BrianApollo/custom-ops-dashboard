@@ -88,7 +88,10 @@ export async function checkMember(own: Reader | undefined, admins: Reader[], fbB
     try {
       const pending = await admin.list(`${fbBmId}/pending_users`, { fields: 'email,role,status', limit: 200 })
       looked = true
-      if (email && pending.some((invite) => String(invite.email ?? '').toLowerCase() === email.toLowerCase())) return { state: 'pending', calls }
+      // `status` says what it is waiting for: PENDING_INTEGRITY_REVIEW = another admin of the business must approve
+      // before Facebook sends the email at all (seen 2026-12-24, KF BM 01); anything else = sent, not accepted yet
+      const invite = email ? pending.find((other) => String(other.email ?? '').toLowerCase() === email.toLowerCase()) : undefined
+      if (invite) return { state: 'pending', calls, detail: String(invite.status ?? '') }
       break
     } catch (error) {
       last = (error as Error).message
