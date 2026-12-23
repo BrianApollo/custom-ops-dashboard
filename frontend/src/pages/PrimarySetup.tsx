@@ -1,6 +1,6 @@
 import { Check, ChevronDown, Plus, RefreshCcw, Trash2, X } from 'lucide-react'
 import { Popover } from 'radix-ui'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useAuth } from '../auth'
 import {
   accountHasPixel,
@@ -58,6 +58,8 @@ export function PrimarySetup() {
   const [picked, setPicked] = useState('')
   const [showList, setShowList] = useState(false)
   const syncing = useRef(false)
+  const board = useRef<HTMLDivElement>(null)
+  const [wires, setWires] = useState<string[]>([])
 
   const current: ApiRecord | undefined = setups.records?.find((record) => record.id === currentId) ?? setups.records?.[0]
 
@@ -73,6 +75,37 @@ export function PrimarySetup() {
   }, [current?.id, current?.fields.Slots, current?.fields.Name])
 
   const r = useMemo(() => (data ? resolve(data, slots) : undefined), [data, slots])
+
+  // A dashed line from the tapped asset to each asset of this setup it is not connected to yet.
+  // Drawn from where the tiles really are, so it is worked out again whenever they move.
+  useLayoutEffect(() => {
+    const box = board.current
+    const from = picked && r ? data?.byKey.get(picked) : undefined
+    if (!box || !from || !r) return setWires([])
+    function draw() {
+      const frame = box!.getBoundingClientRect()
+      const tile = (key: string) => box!.querySelector<HTMLElement>(`[data-key="${key}"]`)?.getBoundingClientRect()
+      const a = tile(from!.key)
+      if (!a) return setWires([])
+      const lines: string[] = []
+      for (const link of linksOf(r!, from!)) {
+        const b = link.ok ? undefined : tile(link.target.key)
+        if (!b) continue
+        const below = b.top > a.top
+        const x1 = a.left + a.width / 2 - frame.left
+        const y1 = (below ? a.bottom : a.top) - frame.top
+        const x2 = b.left + b.width / 2 - frame.left
+        const y2 = (below ? b.top : b.bottom) - frame.top
+        const mid = (y1 + y2) / 2
+        lines.push(`M${x1},${y1} C${x1},${mid} ${x2},${mid} ${x2},${y2}`)
+      }
+      setWires(lines)
+    }
+    draw()
+    const watch = new ResizeObserver(draw)
+    watch.observe(box)
+    return () => watch.disconnect()
+  }, [picked, r, data])
 
   function fail(err: unknown) {
     if (err instanceof ApiError && err.status === 401) expire()
@@ -190,9 +223,16 @@ export function PrimarySetup() {
   const pickedItem = data.byKey.get(picked)
   const pickedKey = pickedItem && (Object.keys(slots) as SlotKey[]).find((key) => slots[key].includes(pickedItem.id))
   const toggle = (item: Item) => setPicked(picked === item.key ? '' : item.key)
+  // how every other tile stands to the tapped one
+  const marks = new Map<string, Mark>()
+  if (pickedItem) {
+    marks.set(pickedItem.key, 'picked')
+    for (const link of linksOf(r, pickedItem)) marks.set(link.target.key, link.ok ? 'yes' : 'no')
+  }
+  const markOf = (item: Item): Mark | undefined => (pickedItem ? (marks.get(item.key) ?? 'other') : undefined)
 
   return (
-    <div className="max-w-6xl">
+    <div>
       <div className="flex flex-wrap items-center gap-2">
         <input
           aria-label="Setup name"
@@ -240,7 +280,7 @@ export function PrimarySetup() {
           </Tip>
         )}
         <button onClick={() => setShowList(!showList)} aria-expanded={showList} className={button.secondary}>
-          What to connect
+          Connections
           <span className={`tabular-nums ${list.length ? 'text-amber-700' : 'text-emerald-700'}`}>{list.length}</span>
           <ChevronDown className={`size-4 ${showList ? 'rotate-180' : ''}`} />
         </button>
@@ -266,7 +306,12 @@ export function PrimarySetup() {
         </p>
       )}
 
-      <div className="mt-4 divide-y divide-neutral-100">
+      <div ref={board} className="relative mt-4 divide-y divide-neutral-100">
+        <svg aria-hidden className="pointer-events-none absolute inset-0 size-full">
+          {wires.map((d) => (
+            <path key={d} d={d} fill="none" strokeWidth="2" strokeDasharray="5 5" strokeLinecap="round" className="stroke-amber-500" />
+          ))}
+        </svg>
         <Row
           kind="profile"
           r={r}
@@ -274,18 +319,18 @@ export function PrimarySetup() {
           backups={r.backupProfiles}
           places={PROFILE_SLOTS}
           options={candidates(data.profiles)}
-          picked={picked}
+          markOf={markOf}
           onPick={toggle}
           onAdd={(id, backup) => add(backup ? 'backupProfiles' : 'profiles', id)}
         />
-        <Row kind="bm" r={r} items={r.bms} backups={r.backupBms} places={BM_SLOTS} options={candidates(data.bms)} picked={picked} onPick={toggle} onAdd={(id, backup) => add(backup ? 'backupBms' : 'bms', id)} />
+        <Row kind="bm" r={r} items={r.bms} backups={r.backupBms} places={BM_SLOTS} options={candidates(data.bms)} markOf={markOf} onPick={toggle} onAdd={(id, backup) => add(backup ? 'backupBms' : 'bms', id)} />
         <Row
           kind="adAccount"
           r={r}
           items={r.adAccounts}
           backups={r.backupAdAccounts}
           options={candidates(data.adAccounts)}
-          picked={picked}
+          markOf={markOf}
           onPick={toggle}
           onAdd={(id, backup) => add(backup ? 'backupAdAccounts' : 'adAccounts', id)}
         />
@@ -332,16 +377,26 @@ function trouble(item: Item): { tone: Tone; label: string } | undefined {
   return undefined
 }
 
-function Tile({ r, item, picked, onPick }: { r: Resolved; item: Item; picked: boolean; onPick: () => void }) {
+// picked = the tapped tile; yes / no = connected to it or not; other = nothing to do with it
+type Mark = 'picked' | 'yes' | 'no' | 'other'
+const MARK: Record<Mark, string> = {
+  picked: 'border-blue-700 ring-2 ring-blue-700/20',
+  yes: 'border-emerald-600',
+  no: 'border-dashed border-amber-500',
+  other: 'border-neutral-200 opacity-50',
+}
+
+function Tile({ r, item, mark, onPick }: { r: Resolved; item: Item; mark?: Mark; onPick: () => void }) {
   const Icon = KINDS[item.kind].icon
   const links = linksOf(r, item)
   const bad = trouble(item)
   return (
     <button
       onClick={onPick}
-      aria-pressed={picked}
-      className={`flex items-center gap-2 rounded-xl border-[1.5px] bg-white py-2 pr-2.5 pl-3 text-left text-sm focus-visible:outline-2 focus-visible:outline-blue-700 ${
-        picked ? 'border-blue-700 ring-2 ring-blue-700/20' : 'border-neutral-200 hover:border-neutral-400'
+      data-key={item.key}
+      aria-pressed={mark === 'picked'}
+      className={`relative z-[1] flex items-center gap-2 rounded-xl border-[1.5px] bg-white py-2 pr-2.5 pl-3 text-left text-sm focus-visible:outline-2 focus-visible:outline-blue-700 ${
+        mark ? MARK[mark] : 'border-neutral-200 hover:border-neutral-400'
       }`}
     >
       <Icon className="size-4 shrink-0 text-neutral-500" />
@@ -366,12 +421,12 @@ interface RowProps {
   // how many places the row has; none = as many as they like
   places?: number
   options: Option[]
-  picked: string
+  markOf: (item: Item) => Mark | undefined
   onPick: (item: Item) => void
   onAdd: (id: string, backup: boolean) => void
 }
 
-function Row({ kind, r, items, backups, places, options, picked, onPick, onAdd }: RowProps) {
+function Row({ kind, r, items, backups, places, options, markOf, onPick, onAdd }: RowProps) {
   const full = places !== undefined && items.length >= places
   const noun = KINDS[kind].plural.toLowerCase()
   return (
@@ -382,7 +437,7 @@ function Row({ kind, r, items, backups, places, options, picked, onPick, onAdd }
       </h2>
       <div className="flex flex-wrap items-center gap-2">
         {items.map((item) => (
-          <Tile key={item.id} r={r} item={item} picked={picked === item.key} onPick={() => onPick(item)} />
+          <Tile key={item.id} r={r} item={item} mark={markOf(item)} onPick={() => onPick(item)} />
         ))}
         {!full && <Combobox value="" options={options} placeholder="Add" noun={noun} onValueChange={(id) => id && onAdd(id, false)} className="w-28" />}
       </div>
@@ -390,7 +445,7 @@ function Row({ kind, r, items, backups, places, options, picked, onPick, onAdd }
         <p className="mb-1.5 text-[11px] text-neutral-500">Backups</p>
         <div className="flex flex-wrap items-center gap-2">
           {backups.map((item) => (
-            <Tile key={item.id} r={r} item={item} picked={picked === item.key} onPick={() => onPick(item)} />
+            <Tile key={item.id} r={r} item={item} mark={markOf(item)} onPick={() => onPick(item)} />
           ))}
           <Combobox value="" options={options} placeholder="Add" noun={noun} onValueChange={(id) => id && onAdd(id, true)} className="w-28" />
         </div>
@@ -458,39 +513,16 @@ function Needs({ r, item, onRemove }: { r: Resolved; item: Item; onRemove: () =>
   )
 }
 
-// Behind the "What to connect" button: the list, most useful first, and the two grids
+// Behind the "Connections" button: the two tables. The share plan (what to do, most useful first)
+// stays folded away under them until someone asks for it.
 function ToConnect({ r }: { r: Resolved }) {
   const list = todos(r)
-  const [all, setAll] = useState(false)
-  if (!list.length) return <p className="mt-6 text-sm text-emerald-700">Everything in this setup is connected.</p>
+  const [plan, setPlan] = useState(false)
   return (
     <div className="mt-6">
-      <ol className="divide-y divide-neutral-100 rounded-xl border border-neutral-200">
-        {(all ? list : list.slice(0, 8)).map((todo, index) => (
-          <li key={todo.key} className="flex gap-3 px-4 py-2 text-sm" title={todo.how}>
-            <span className="w-5 shrink-0 text-right text-neutral-400 tabular-nums">{index + 1}</span>
-            {todo.text}
-          </li>
-        ))}
-      </ol>
-      {list.length > 8 && (
-        <button onClick={() => setAll(!all)} className={`${button.secondary} mt-2`}>
-          {all ? 'Show fewer' : `Show all ${list.length}`}
-        </button>
-      )}
-      {r.allAccounts.length > 0 && (r.allBms.length > 0 || r.pixels.length > 0) && (
-        <Grid
-          title="Ad accounts"
-          rows={r.allAccounts}
-          groups={[
-            { kind: 'bm', columns: r.allBms, cell: (account, bm) => ({ ok: bmHasAccount(bm, account) }) },
-            { kind: 'pixel', columns: r.pixels, cell: (account, pixel) => ({ ok: accountHasPixel(account, pixel) }) },
-          ]}
-        />
-      )}
       {r.allProfiles.length > 0 && (r.allBms.length > 0 || r.pages.length > 0) && (
         <Grid
-          title="Profiles"
+          title="Profiles – BMs"
           rows={r.allProfiles}
           groups={[
             {
@@ -505,6 +537,36 @@ function ToConnect({ r }: { r: Resolved }) {
             { kind: 'page', columns: r.pages, cell: (profile, page) => ({ ok: profileHasPage(profile, page) }) },
           ]}
         />
+      )}
+      {r.allAccounts.length > 0 && (r.allBms.length > 0 || r.pixels.length > 0) && (
+        <Grid
+          title="BMs – Ad accounts"
+          rows={r.allAccounts}
+          groups={[
+            { kind: 'bm', columns: r.allBms, cell: (account, bm) => ({ ok: bmHasAccount(bm, account) }) },
+            { kind: 'pixel', columns: r.pixels, cell: (account, pixel) => ({ ok: accountHasPixel(account, pixel) }) },
+          ]}
+        />
+      )}
+      {list.length === 0 ? (
+        <p className="mt-4 text-sm text-emerald-700">Everything in this setup is connected.</p>
+      ) : (
+        <>
+          <button onClick={() => setPlan(!plan)} aria-expanded={plan} className="mt-4 inline-flex items-center gap-1 text-xs text-neutral-500 hover:text-neutral-900">
+            Share plan
+            <ChevronDown className={`size-3.5 ${plan ? 'rotate-180' : ''}`} />
+          </button>
+          {plan && (
+            <ol className="mt-2 divide-y divide-neutral-100 rounded-xl border border-neutral-200">
+              {list.map((todo, index) => (
+                <li key={todo.key} className="flex gap-3 px-4 py-2 text-sm" title={todo.how}>
+                  <span className="w-5 shrink-0 text-right text-neutral-400 tabular-nums">{index + 1}</span>
+                  {todo.text}
+                </li>
+              ))}
+            </ol>
+          )}
+        </>
       )}
     </div>
   )
@@ -524,7 +586,7 @@ interface GridGroup {
 function Grid({ title, rows, groups }: { title: string; rows: Item[]; groups: GridGroup[] }) {
   const shown = groups.filter((group) => group.columns.length)
   return (
-    <div className="mt-6 overflow-x-auto rounded-xl border border-neutral-200">
+    <div className="mt-4 overflow-x-auto rounded-xl border border-neutral-200 first:mt-0">
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-neutral-200 text-left text-xs text-neutral-600">
@@ -558,12 +620,16 @@ function Grid({ title, rows, groups }: { title: string; rows: Item[]; groups: Gr
                   return (
                     <td key={column.key} className="px-3 py-2 whitespace-nowrap">
                       {cell.ok ? (
-                        <span className={`inline-flex items-center gap-1 ${TEXT[cell.tone ?? 'green']}`}>
-                          <Check className="size-4" />
+                        <span className={`inline-flex items-center gap-1.5 text-xs font-semibold ${TEXT[cell.tone ?? 'green']}`}>
+                          <span className={`inline-flex size-7 items-center justify-center rounded-full ${cell.tone === 'amber' ? 'bg-amber-100' : 'bg-emerald-100'}`}>
+                            <Check className="size-4" strokeWidth={3.5} aria-label="Connected" />
+                          </span>
                           {cell.label}
                         </span>
                       ) : (
-                        <span className="text-amber-600">–</span>
+                        <span className="inline-flex size-7 items-center justify-center rounded-full bg-red-100 text-red-600">
+                          <X className="size-4" strokeWidth={3.5} aria-label="Not connected" />
+                        </span>
                       )}
                     </td>
                   )
