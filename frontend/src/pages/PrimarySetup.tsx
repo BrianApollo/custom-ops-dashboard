@@ -398,12 +398,12 @@ function Tile({ r, item, mark, onPick }: { r: Resolved; item: Item; mark?: Mark;
       onClick={onPick}
       data-key={item.key}
       aria-pressed={mark === 'picked'}
-      className={`relative z-[1] flex items-center gap-2 rounded-xl border-[1.5px] bg-white py-2 pr-2.5 pl-3 text-left text-sm focus-visible:outline-2 focus-visible:outline-blue-700 ${
+      className={`relative z-[1] flex h-[42px] w-56 items-center gap-2 rounded-xl border-[1.5px] bg-white pr-2.5 pl-3 text-left text-sm focus-visible:outline-2 focus-visible:outline-blue-700 ${
         mark ? MARK[mark] : EDGE[state]
       }`}
     >
       <Icon className={`size-4 shrink-0 ${INK[state]}`} />
-      <span className="max-w-44 truncate font-medium" title={item.name}>
+      <span className="min-w-0 flex-1 truncate font-medium" title={item.name}>
         {item.name}
       </span>
       {bad && (
@@ -419,9 +419,9 @@ function Tile({ r, item, mark, onPick }: { r: Resolved; item: Item; mark?: Mark;
 // An empty place. `slot` = one the setup should fill, `bonus` = welcome but not needed, `plus` = add another.
 // All three open the same searchable picker (the shared Combobox).
 const ADD_LOOK = {
-  slot: 'flex h-[42px] w-36 items-center justify-center gap-1.5 rounded-xl border-[1.5px] border-dashed border-neutral-300 text-sm text-neutral-400 hover:border-blue-600 hover:bg-blue-50/50 hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-blue-700',
-  bonus: 'flex h-[42px] w-28 items-center justify-center gap-1.5 rounded-xl border-[1.5px] border-dashed border-neutral-200 text-sm text-neutral-300 hover:border-blue-600 hover:bg-blue-50/50 hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-blue-700',
-  plus: 'flex size-[34px] items-center justify-center rounded-full border-[1.5px] border-neutral-300 text-neutral-500 hover:border-blue-600 hover:bg-blue-50 hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-blue-700',
+  slot: 'flex h-[42px] w-56 items-center justify-center gap-1.5 rounded-xl border-[1.5px] border-dashed border-neutral-300 text-sm text-neutral-400 hover:border-blue-600 hover:bg-blue-50/50 hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-blue-700',
+  bonus: 'flex h-[42px] w-56 items-center justify-center gap-1.5 rounded-xl border-[1.5px] border-dashed border-neutral-200 text-sm text-neutral-300 hover:border-blue-600 hover:bg-blue-50/50 hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-blue-700',
+  plus: 'flex size-[42px] items-center justify-center rounded-full border-[1.5px] border-neutral-300 text-neutral-500 hover:border-blue-600 hover:bg-blue-50 hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-blue-700',
 }
 
 function AddSlot({ kind, look, options, noun, onPick }: { kind: Kind; look: keyof typeof ADD_LOOK; options: Option[]; noun: string; onPick: (id: string) => void }) {
@@ -633,56 +633,61 @@ interface GridGroup {
 
 function Grid({ title, rows, groups }: { title: string; rows: Item[]; groups: GridGroup[] }) {
   const shown = groups.filter((group) => group.columns.length)
+  // the first column of every group after the first carries the dividing line
+  const columns = shown.flatMap((group, g) => group.columns.map((column, c) => ({ group, column, divide: g > 0 && c === 0 })))
+  const LINE = 'border-l-2 border-l-blue-600'
   return (
-    <div className="mt-4 overflow-x-auto rounded-xl border border-neutral-200 first:mt-0">
-      <table className="w-full text-sm">
+    <div className="mt-4 w-fit max-w-full overflow-x-auto rounded-xl border border-neutral-200 first:mt-0">
+      <table className="table-fixed text-sm">
+        <colgroup>
+          <col className="w-56" />
+          {columns.map(({ column }) => (
+            <col key={column.key} className="w-56" />
+          ))}
+        </colgroup>
         <thead>
           <tr className="border-b border-neutral-200 text-left text-xs text-neutral-600">
-            <th scope="col" className="px-3 py-2 font-semibold">
+            <th scope="col" className="px-4 py-2.5 font-semibold">
               {title}
             </th>
-            {shown.flatMap((group) =>
-              group.columns.map((column) => {
-                const Icon = KINDS[group.kind].icon
-                return (
-                  <th key={column.key} scope="col" className="px-3 py-2 font-medium whitespace-nowrap">
-                    <span className="inline-flex items-center gap-1">
-                      <Icon className="size-3.5 text-neutral-400" />
-                      {column.name}
-                    </span>
-                  </th>
-                )
-              }),
-            )}
+            {columns.map(({ group, column, divide }) => {
+              const Icon = KINDS[group.kind].icon
+              return (
+                <th key={column.key} scope="col" className={`px-4 py-2.5 font-medium ${divide ? LINE : ''}`}>
+                  <span className="flex items-center gap-1.5" title={column.name}>
+                    <Icon className="size-3.5 shrink-0 text-neutral-400" />
+                    <span className="truncate">{column.name}</span>
+                  </span>
+                </th>
+              )
+            })}
           </tr>
         </thead>
         <tbody className="divide-y divide-neutral-100">
           {rows.map((row) => (
             <tr key={row.key}>
-              <th scope="row" className="px-3 py-2 text-left font-medium whitespace-nowrap">
+              <th scope="row" className="truncate px-4 py-2 text-left font-medium" title={row.name}>
                 {row.name}
               </th>
-              {shown.flatMap((group) =>
-                group.columns.map((column) => {
-                  const cell = group.cell(row, column)
-                  return (
-                    <td key={column.key} className="px-3 py-2 whitespace-nowrap">
-                      {cell.ok ? (
-                        <span className={`inline-flex items-center gap-1.5 text-xs font-semibold ${TEXT[cell.tone ?? 'green']}`}>
-                          <span className={`inline-flex size-7 items-center justify-center rounded-full ${cell.tone === 'amber' ? 'bg-amber-100' : 'bg-emerald-100'}`}>
-                            <Check className="size-4" strokeWidth={3.5} aria-label="Connected" />
-                          </span>
-                          {cell.label}
+              {columns.map(({ group, column, divide }) => {
+                const cell = group.cell(row, column)
+                return (
+                  <td key={column.key} className={`px-4 py-2 whitespace-nowrap ${divide ? LINE : ''}`}>
+                    {cell.ok ? (
+                      <span className={`inline-flex items-center gap-1.5 text-xs font-semibold ${TEXT[cell.tone ?? 'green']}`}>
+                        <span className={`inline-flex size-7 items-center justify-center rounded-full ${cell.tone === 'amber' ? 'bg-amber-100' : 'bg-emerald-100'}`}>
+                          <Check className="size-4" strokeWidth={3.5} aria-label="Connected" />
                         </span>
-                      ) : (
-                        <span className="inline-flex size-7 items-center justify-center rounded-full bg-red-100 text-red-600">
-                          <X className="size-4" strokeWidth={3.5} aria-label="Not connected" />
-                        </span>
-                      )}
-                    </td>
-                  )
-                }),
-              )}
+                        {cell.label}
+                      </span>
+                    ) : (
+                      <span className="inline-flex size-7 items-center justify-center rounded-full bg-red-100 text-red-600">
+                        <X className="size-4" strokeWidth={3.5} aria-label="Not connected" />
+                      </span>
+                    )}
+                  </td>
+                )
+              })}
             </tr>
           ))}
         </tbody>
