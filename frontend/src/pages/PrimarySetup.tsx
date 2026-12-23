@@ -940,8 +940,18 @@ function LevelTable({ r, data, n, level }: { r: Resolved; data: Data; n: number;
       {n === 3 && help && (
         <div role="status" className="mb-3 rounded-xl border-[1.5px] border-blue-600 px-4 py-3 text-sm">
           <div className="flex items-start gap-2">
-            <p className="flex-1 font-semibold">
+            <p className="flex flex-1 flex-wrap items-center gap-x-2.5 gap-y-1 font-semibold">
               {help.account.name} → {help.bm.name}
+              {/* who holds the account decides where a request is accepted */}
+              {help.ownerBm ? (
+                <span data-owner="bm" className="rounded-full border border-neutral-300 px-2 py-0.5 text-xs font-medium text-neutral-600">
+                  Owned by the BM {help.ownerBm.name}: a request is accepted in that BM
+                </span>
+              ) : (
+                <span data-owner="personal" className="rounded-full border border-amber-400 px-2 py-0.5 text-xs font-medium text-amber-700">
+                  Personal ad account{help.ownerProfile ? ` of ${help.ownerProfile.name}` : ''}: a request is accepted by that profile, not in a BM
+                </span>
+              )}
             </p>
             <button onClick={() => setHelp(undefined)} aria-label="Close" className="inline-flex size-6 items-center justify-center rounded text-neutral-500 hover:bg-neutral-100">
               <X className="size-4" />
