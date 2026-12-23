@@ -295,22 +295,30 @@ export function todos(r: Resolved): Todo[] {
 
 // Sharing an ad account to a business cannot be sent from our app (Facebook refuses it), so the page hands the
 // staff everything they need to do it by hand in a few clicks (Jay, 2026-12-24): a link that opens the right
-// screen of Business Settings, which profile to open in AdsPower, and the id to paste there.
-// Two routes. `owner`: the business that owns the account gives access (done at once). `request`: when the
-// account has no owning business (a personal account) or none of our profiles is an admin of the owner, the
-// receiving business asks for access and the account's admin accepts.
-export interface ShareHelp {
-  route: 'owner' | 'request'
-  link: string
-  // admins of the business the link opens, ours first in the setup; any one of them can do it
+// screen of Business Settings, which business it is sent from, which profile to open in AdsPower, the id to
+// paste there, and where it is accepted.
+// Two ways, the request first because it is sent from our own business:
+// `request`: the business that wants the account asks for it; then the account's owner accepts.
+// `give`: the business that owns the account hands it over (no accepting). Only offered when the account has an
+//         owning business and one of our profiles is an admin of it.
+export interface ShareWay {
+  kind: 'request' | 'give'
+  // the business it is sent from, and its admins among our profiles (any one of them can do it)
+  from: Item
   openAs: Item[]
-  // what to paste on Facebook's screen, and what it is
-  paste: { what: string; value: string }
+  link: string
+  // what to paste on Facebook's screen
+  paste: string
+  // a request has to be accepted: in which business (none for a personal account), by whom, and where
+  accept?: { at?: Item; openAs: Item[]; link?: string }
+}
+export interface ShareHelp {
   account: Item
   bm: Item
+  ways: ShareWay[]
 }
 
-const SETTINGS = 'https://business.facebook.com/latest/settings/ad_accounts'
+const SETTINGS = 'https://business.facebook.com/latest/settings'
 
 export function shareHelp(data: Data, r: Resolved, account: Item, bm: Item): ShareHelp | undefined {
   if (!account.fbId || !bm.fbId) return undefined
@@ -322,23 +330,25 @@ export function shareHelp(data: Data, r: Resolved, account: Item, bm: Item): Sha
       .sort((a, b) => Number(inSetup.has(b.id)) - Number(inSetup.has(a.id)) || Number(roleIn(b, business) === 'admin') - Number(roleIn(a, business) === 'admin') || a.name.localeCompare(b.name))
   const owner = ownerOf(data, account)
   const ownerAdmins = owner?.fbId ? adminsOf(owner) : []
-  // the id after # is not sent to Facebook: it only keeps what to paste in sight, in the address bar
+  // what follows # is not sent to Facebook: it only keeps the id to paste in sight, in the address bar
+  const ways: ShareWay[] = [
+    {
+      kind: 'request',
+      from: bm,
+      openAs: adminsOf(bm),
+      link: `${SETTINGS}/ad_accounts?business_id=${bm.fbId}#request-${account.fbId}`,
+      paste: account.fbId,
+      accept: owner?.fbId ? { at: owner, openAs: ownerAdmins, link: `${SETTINGS}/requests?business_id=${owner.fbId}` } : { openAs: [] },
+    },
+  ]
   if (owner?.fbId && ownerAdmins.length) {
-    return {
-      route: 'owner',
-      link: `${SETTINGS}?business_id=${owner.fbId}&selected_asset_id=${account.fbId}&selected_asset_type=ad-account#share-to-${bm.fbId}`,
+    ways.push({
+      kind: 'give',
+      from: owner,
       openAs: ownerAdmins,
-      paste: { what: `${bm.name}'s business ID`, value: bm.fbId },
-      account,
-      bm,
-    }
+      link: `${SETTINGS}/ad_accounts?business_id=${owner.fbId}&selected_asset_id=${account.fbId}&selected_asset_type=ad-account#share-to-${bm.fbId}`,
+      paste: bm.fbId,
+    })
   }
-  return {
-    route: 'request',
-    link: `${SETTINGS}?business_id=${bm.fbId}#request-${account.fbId}`,
-    openAs: adminsOf(bm),
-    paste: { what: `${account.name}'s ad account ID`, value: account.fbId },
-    account,
-    bm,
-  }
+  return { account, bm, ways }
 }

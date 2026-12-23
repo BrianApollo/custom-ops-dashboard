@@ -27,6 +27,7 @@ import {
   type Resolved,
   type RowKind,
   type ShareHelp,
+  type ShareWay,
   type SlotKey,
   type Slots,
 } from '../components/fb-setup/model'
@@ -920,37 +921,20 @@ function LevelTable({ r, data, n, level }: { r: Resolved; data: Data; n: number;
         />
       )}
       {n === 3 && help && (
-        <div role="status" className="mb-3 max-w-3xl rounded-xl border-[1.5px] border-blue-600 px-4 py-3 text-sm">
+        <div role="status" className="mb-3 rounded-xl border-[1.5px] border-blue-600 px-4 py-3 text-sm">
           <div className="flex items-start gap-2">
             <p className="flex-1 font-semibold">
-              {copied === help.link ? 'Link copied' : 'Copy this link'} · {help.account.name} → {help.bm.name}
+              {help.account.name} → {help.bm.name}
             </p>
             <button onClick={() => setHelp(undefined)} aria-label="Close" className="inline-flex size-6 items-center justify-center rounded text-neutral-500 hover:bg-neutral-100">
               <X className="size-4" />
             </button>
           </div>
-          <ol className="mt-1.5 list-decimal space-y-1 pl-5">
-            <li>
-              Open AdsPower as{' '}
-              {help.openAs.length ? <b className="font-semibold">{help.openAs.slice(0, 3).map((profile) => profile.name).join(' or ')}</b> : <b className="font-semibold text-amber-700">an admin of {help.route === 'owner' ? 'the owning BM' : help.bm.name} (none of our profiles is one)</b>}
-            </li>
-            <li>
-              Paste the link in the address bar{' '}
-              <button onClick={() => copy(help.link)} className="text-xs text-blue-700 underline-offset-2 hover:underline">
-                {copied === help.link ? 'copied' : 'copy again'}
-              </button>
-            </li>
-            {help.route === 'owner' ? (
-              <li>
-                Press <b className="font-semibold">Assign partner</b>, choose <b className="font-semibold">Business ID</b> and paste <CopyId value={help.paste.value} copied={copied} onCopy={copy} />
-              </li>
-            ) : (
-              <li>
-                Press <b className="font-semibold">Add</b>, then <b className="font-semibold">Request access to an ad account</b> and paste <CopyId value={help.paste.value} copied={copied} onCopy={copy} />
-              </li>
-            )}
-            <li>{help.route === 'owner' ? 'Give full control and confirm. Then press Sync here: the cross turns into a tick.' : 'Ask for full control and send. The account’s admin accepts it, then Sync here turns the cross into a tick.'}</li>
-          </ol>
+          <div className="mt-2 grid gap-3 lg:grid-cols-2">
+            {help.ways.map((way) => (
+              <ShareSteps key={way.kind} way={way} help={help} copied={copied} onCopy={copy} />
+            ))}
+          </div>
         </div>
       )}
       {n === 3 && (
@@ -960,7 +944,8 @@ function LevelTable({ r, data, n, level }: { r: Resolved; data: Data; n: number;
           rows={r.allAccounts}
           onShare={(share) => {
             setHelp(share)
-            void copy(share.link)
+            // the first way's link is on the clipboard straight away; the other has its own button
+            void copy(share.ways[0].link)
           }}
           groups={[
             {
@@ -1002,6 +987,60 @@ interface Cell {
   tone?: Tone
   // a missing share that staff can do by hand: the cross then offers its link
   share?: ShareHelp
+}
+
+// One way of getting an ad account into a business, as numbered steps: where it is sent from, who opens
+// AdsPower, the link, what to paste, and for a request where it is accepted.
+function ShareSteps({ way, help, copied, onCopy }: { way: ShareWay; help: ShareHelp; copied: string; onCopy: (value: string) => void }) {
+  const B = 'font-semibold'
+  const names = (profiles: Item[], of: string) =>
+    profiles.length ? (
+      <b className={B}>{profiles.slice(0, 3).map((profile) => profile.name).join(' or ')}</b>
+    ) : (
+      <b className={`${B} text-amber-700`}>an admin of {of} (none of our profiles is one)</b>
+    )
+  const copyLink = (link: string, label = 'Copy link') => (
+    <button onClick={() => onCopy(link)} className="inline-flex items-center gap-1 rounded-full border border-neutral-300 px-2 py-0.5 text-xs font-medium text-neutral-700 hover:border-blue-600 hover:text-blue-700">
+      <Link2 className="size-3.5" />
+      {copied === link ? 'Copied' : label}
+    </button>
+  )
+  return (
+    <section data-way={way.kind} className="rounded-lg border border-neutral-200 px-3.5 py-3">
+      <h3 className="text-[11px] font-bold tracking-wider text-neutral-500 uppercase">{way.kind === 'request' ? 'Request it' : 'Or give it'}</h3>
+      <p className="mt-0.5 font-semibold">
+        Send from {way.from.name}
+        {way.kind === 'give' && <span className="font-normal text-neutral-500"> (owns the account, nothing to accept)</span>}
+      </p>
+      <ol className="mt-2 list-decimal space-y-1.5 pl-5">
+        <li>Open AdsPower as {names(way.openAs, way.from.name)}</li>
+        <li>Paste the link in the address bar {copyLink(way.link)}</li>
+        {way.kind === 'request' ? (
+          <li>
+            Press <b className={B}>Add</b>, then <b className={B}>Request access to an ad account</b>, and paste the ad account ID <CopyId value={way.paste} copied={copied} onCopy={onCopy} />
+          </li>
+        ) : (
+          <li>
+            Press <b className={B}>Assign partner</b>, choose <b className={B}>Business ID</b>, and paste {help.bm.name}'s ID <CopyId value={way.paste} copied={copied} onCopy={onCopy} />
+          </li>
+        )}
+        <li>{way.kind === 'request' ? 'Ask for full control and send' : 'Give full control and confirm'}</li>
+        {way.accept && (
+          <li>
+            <b className={B}>Accept it:</b>{' '}
+            {way.accept.at ? (
+              <>
+                open AdsPower as {names(way.accept.openAs, way.accept.at.name)}, paste this link {way.accept.link && copyLink(way.accept.link, 'Copy accept link')} and approve the request from {help.bm.name} in {way.accept.at.name}
+              </>
+            ) : (
+              <>this is a personal ad account, so the profile that owns it accepts the request (it gets a notification in Ads Manager)</>
+            )}
+          </li>
+        )}
+        <li>Press Sync here: the cross turns into a tick</li>
+      </ol>
+    </section>
+  )
 }
 
 // an id to paste on Facebook, with its own copy button
