@@ -315,6 +315,11 @@ export interface ShareWay {
 export interface ShareHelp {
   account: Item
   bm: Item
+  // Who holds the account decides where a request is accepted, so the box says it up front:
+  // a business (accepted in that business's requests) or, for a personal account, a profile (accepted on the
+  // ad account itself). `ownerProfile` is a guess from the account's name; it may be missing.
+  ownerBm?: Item
+  ownerProfile?: Item
   ways: ShareWay[]
 }
 
@@ -357,5 +362,5 @@ export function shareHelp(data: Data, r: Resolved, account: Item, bm: Item): Sha
       paste: bm.fbId,
     })
   }
-  return { account, bm, ways }
+  return { account, bm, ownerBm: owner?.fbId ? owner : undefined, ownerProfile: personalOwner, ways }
 }
