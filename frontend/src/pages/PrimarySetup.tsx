@@ -1028,7 +1028,7 @@ function LevelTable({ r, data, n, level, onChanged }: { r: Resolved; data: Data;
             rows={r.allAccounts}
             onShare={(share) => {
               setHelp(share)
-              // the request's link is on the clipboard straight away; the other card has its own button
+              // option 1's link is on the clipboard straight away; the other card has its own button
               void copy(share.ways[0].link)
             }}
             groups={[
@@ -1265,7 +1265,24 @@ function ShareCard({ way, help, copied, onCopy }: { way: ShareWay; help: ShareHe
             Press <b className={B}>Assign partner</b>, choose <b className={B}>Business ID</b>, and paste {help.bm.name}'s ID <CopyId value={way.paste} copied={copied} onCopy={onCopy} />
           </Step>
         )}
-        <Step>{way.kind === 'request' ? 'Ask for full control and send' : 'Give full control and confirm. Nothing to accept.'}</Step>
+        <Step>
+          {way.kind === 'request' ? (
+            'Ask for full control and send'
+          ) : (
+            <>
+              Give full control and confirm. <b className={B}>Done at once:</b> the owner is the one giving it, so {help.bm.name} does not have to accept.
+              {way.review && (
+                <span className="mt-1 block text-xs text-neutral-500">
+                  If Facebook says a second admin of {way.fromName} must approve, that admin opens this:
+                  <button onClick={() => onCopy(way.review!)} className={`ml-1.5 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 align-middle font-medium ${copied === way.review ? 'border-emerald-500 text-emerald-700' : 'border-neutral-300 text-neutral-700 hover:border-blue-600 hover:text-blue-700'}`}>
+                    {copied === way.review ? <Check className="size-3.5" strokeWidth={3} /> : <Link2 className="size-3.5" />}
+                    {copied === way.review ? 'Review link copied' : 'Copy review link'}
+                  </button>
+                </span>
+              )}
+            </>
+          )}
+        </Step>
         {way.accept && (
           <Step>
             <b className={B}>Accept it</b> as {who(way.accept.openAs, way.accept.at ? `an admin of ${way.accept.at.name}` : 'the profile that owns the account')}
