@@ -1,4 +1,4 @@
-import { ArrowLeftRight, Check, ChevronDown, Clock, MessageCircle, Plus, RefreshCcw, Route, ShieldCheck, Star, Trash2, X } from 'lucide-react'
+import { ArrowLeftRight, Check, ChevronDown, Clock, Plus, RefreshCcw, ShieldCheck, Trash2, X } from 'lucide-react'
 import { Popover } from 'radix-ui'
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useAuth } from '../auth'
@@ -47,6 +47,7 @@ import {
   type Tone,
   type Tool,
 } from '../components/infrastructure/model'
+import { ROLE_SAYS, RoleMark } from '../components/infrastructure/RoleMark'
 import { button, Combobox, Tip } from '../components/ui'
 import { useRecords } from '../data'
 import { api, ApiError, text, type ApiRecord } from '../lib/api'
@@ -66,8 +67,6 @@ interface SyncCounts {
 }
 // what each profile is used for (Master, RedTrack, Re:amaze), for the small marks beside its name
 const Roles = createContext<(item: Item) => Role[]>(() => [])
-const ROLE_ICON = { Master: Star, RedTrack: Route, 'Re:amaze': MessageCircle } as const
-const ROLE_SAYS: Record<Role, string> = { Master: 'Master profile', RedTrack: 'RedTrack uses this profile', 'Re:amaze': 'Re:amaze uses this profile' }
 
 // The three levels, in the order to play them. Level 1 is the one that matters first: can the profiles get to
 // the ad accounts at all. Levels 2 and 3 are the wiring behind it, one table each.
@@ -769,19 +768,20 @@ function Needs({ r, data, item, onTool, onRemove }: { r: Resolved; data: Data; i
       {/* which outside tool logs in as this profile: tap to set, tap again to clear */}
       {item.kind === 'profile' &&
         TOOLS.map((tool) => {
-          const Icon = ROLE_ICON[tool]
           const on = data.tools[tool]?.profileId === item.id
           return (
             <button
               key={tool}
               onClick={() => onTool(tool, on ? undefined : item.id)}
               aria-pressed={on}
-              className={`inline-flex items-center gap-1 self-center rounded-full border px-2 py-0.5 text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
-                on ? 'border-neutral-800 bg-neutral-800 text-white' : 'border-neutral-300 text-neutral-500 hover:border-neutral-500 hover:text-neutral-900'
+              aria-label={tool}
+              className={`inline-flex items-center gap-1.5 self-center rounded-full border-[1.5px] py-0.5 pr-2.5 pl-1.5 text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
+                on ? 'border-blue-700 text-neutral-900' : 'border-neutral-200 text-neutral-500 hover:border-neutral-400 hover:text-neutral-900'
               }`}
             >
-              <Icon className="size-3" />
+              <RoleMark role={tool} className={`size-4 ${on ? '' : 'opacity-50 grayscale'}`} />
               {tool}
+              {on && <Check className="size-3 text-blue-700" strokeWidth={3.5} />}
             </button>
           )
         })}
@@ -792,22 +792,20 @@ function Needs({ r, data, item, onTool, onRemove }: { r: Resolved; data: Data; i
   )
 }
 
-// Small dark marks beside a profile's name: what it is used for
+// Small logos beside a profile's name: what it is used for
 function RoleMarks({ item }: { item: Item }) {
   const roles = useContext(Roles)(item)
   if (!roles.length) return null
   return (
-    <span className="flex shrink-0 items-center gap-px">
-      {roles.map((role) => {
-        const Icon = ROLE_ICON[role]
-        return (
-          <Tip key={role} label={ROLE_SAYS[role]}>
-            <span data-role={role} aria-label={ROLE_SAYS[role]} className="inline-flex size-[18px] items-center justify-center rounded-full bg-neutral-800 text-white">
-              <Icon className="size-[11px]" strokeWidth={2.5} />
-            </span>
-          </Tip>
-        )
-      })}
+    <span className="flex shrink-0 items-center gap-1">
+      {roles.map((role) => (
+        <Tip key={role} label={ROLE_SAYS[role]}>
+          {/* the span takes the tooltip, so the logo inside can be a plain image */}
+          <span className="inline-flex">
+            <RoleMark role={role} />
+          </span>
+        </Tip>
+      ))}
     </span>
   )
 }

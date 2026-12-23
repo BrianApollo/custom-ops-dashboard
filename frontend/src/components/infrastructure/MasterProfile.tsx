@@ -1,10 +1,10 @@
-import { MessageCircle, Route, Star } from 'lucide-react'
 import { Dialog, Label } from 'radix-ui'
 import { useState, type FormEvent } from 'react'
 import { api } from '../../lib/api'
 import { button, Select } from '../ui'
 import { itemKey, saveTool, tokenState, TOOLS, type Data, type Tool } from './model'
 import { Badge } from './parts'
+import { RoleMark } from './RoleMark'
 
 interface Props {
   data: Data
@@ -25,7 +25,7 @@ export function MasterProfile({ data, onChanged, onSelect }: Props) {
     <section className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3 rounded-lg border border-neutral-200 bg-white px-4 py-3">
       <div className="min-w-0 flex-1">
         <h2 className="flex items-center gap-2 text-sm font-semibold">
-          <Star className="size-4 text-blue-700" />
+          <RoleMark role="Master" className="size-5" />
           Master profile
         </h2>
         <p className="mt-0.5 text-sm text-neutral-600">Scheduled actions, scaling rules and anything not tied to a profile use this profile's token.</p>
@@ -62,7 +62,6 @@ export function MasterProfile({ data, onChanged, onSelect }: Props) {
 
 // The profile each outside tool is logged in to Facebook as. Set by hand: the tools do not say.
 const NONE = 'none'
-const TOOL_ICON = { RedTrack: Route, 'Re:amaze': MessageCircle } as const
 const TOOL_NEEDS: Record<Tool, string> = { RedTrack: 'needs every active ad account', 'Re:amaze': 'needs every page we run on' }
 
 export function ToolProfiles({ data, onChanged }: { data: Data; onChanged: () => void }) {
@@ -83,11 +82,10 @@ export function ToolProfiles({ data, onChanged }: { data: Data; onChanged: () =>
   return (
     <section aria-label="Profiles our tools use" className="mt-3 flex flex-wrap items-center gap-x-8 gap-y-3 rounded-lg border border-neutral-200 bg-white px-4 py-3">
       {TOOLS.map((tool) => {
-        const Icon = TOOL_ICON[tool]
         const current = data.tools[tool]?.profileId
         return (
           <div key={tool} className="flex min-w-0 items-center gap-2.5">
-            <Icon className="size-4 shrink-0 text-blue-700" />
+            <RoleMark role={tool} className="size-5" />
             <div className="min-w-0">
               <h2 className="text-sm font-semibold">{tool} profile</h2>
               <p className="text-xs text-neutral-500">{TOOL_NEEDS[tool]}</p>
