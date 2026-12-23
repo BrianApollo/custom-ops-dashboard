@@ -348,6 +348,9 @@ export interface ShareHelp {
 }
 
 const SETTINGS = 'https://business.facebook.com/latest/settings'
+// Sending a PERSONAL ad account from its own settings is a guess nobody has confirmed on Facebook's screen, so
+// it is not offered. Set this to true once someone has done it that way (the steps are already written).
+const SEND_FROM_PERSONAL = false
 
 export function shareHelp(data: Data, r: Resolved, account: Item, bm: Item): ShareHelp | undefined {
   if (!account.fbId || !bm.fbId) return undefined
@@ -419,6 +422,7 @@ export function shareHelp(data: Data, r: Resolved, account: Item, bm: Item): Sha
     bm,
     ownerBm: owner?.fbId ? owner : undefined,
     ownerProfile: personalOwner,
-    ways,
+    // only ways known to work are shown to staff (Jay's rule)
+    ways: ways.filter((way) => !way.personal || SEND_FROM_PERSONAL),
   }
 }
