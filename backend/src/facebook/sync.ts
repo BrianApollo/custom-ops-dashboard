@@ -9,6 +9,7 @@ import { notFound } from '../lib/errors'
 import { FacebookClient, type FbObject } from '../lib/facebook'
 import { recordId } from '../lib/ids'
 import { withCredential } from './credentials'
+import { checkShare } from './shares'
 
 export const syncRouter = Router()
 
@@ -369,3 +370,46 @@ async function syncWithToken(profileId: string, actorId: string | null) {
     return { counts, log }
   })
 }
+
+// One look at Facebook for one ad account and one business: is it shared, is a request waiting? When it is
+// shared the link is written the way a sync would write it, so every screen shows it. Nothing is changed on
+// Facebook. `profileIds` are the page's suggestion of who can see the account (the profile that owns a personal
+// account is not stored anywhere); the owning business's and the receiving business's profiles are added here.
+syncRouter.post('/shares/check', async (req, res) => {
+  const { adAccountId, bmId } = req.body ?? {}
+  const hints = Array.isArray(req.body?.profileIds) ? (req.body.profileIds as unknown[]).filter((id): id is string => typeof id === 'string' && /^rec[A-Za-z0-9]{14}$/.test(id)).slice(0, 6) : []
+  const [account] = await rows(sql('SELECT ad_acc_id, owner_bm_id FROM ad_accounts WHERE id = ?', String(adAccountId)))
+  if (!account) throw notFound(`Ad account ${adAccountId}`)
+  const [bm] = await rows(sql('SELECT bm_id FROM business_managers WHERE id = ?', String(bmId)))
+  if (!bm) throw notFound(`Business Manager ${bmId}`)
+
+  const tokensIn = async (bmRecordId: string) =>
+    (
+      await rows(
+        sql(
+          `SELECT p.permanent_token AS token FROM profile_business_managers j JOIN profiles p ON p.id = j.profile_id
+           WHERE j.business_manager_id = ? AND p.permanent_token IS NOT NULL AND p.permanent_token != ''
+             AND coalesce(p.profile_status, '') NOT IN ('Banned', 'Inactive')
+           ORDER BY j.position_in_business_manager`,
+          bmRecordId,
+        ),
+      )
+    ).map((row) => row.token as string)
+  const hinted = hints.length
+    ? (
+        await rows(
+          sql(
+            `SELECT permanent_token AS token FROM profiles WHERE id IN (SELECT value FROM json_each(?))
+               AND permanent_token IS NOT NULL AND permanent_token != ''`,
+            JSON.stringify(hints),
+          ),
+        )
+      ).map((row) => row.token as string)
+    : []
+  const owners = account.owner_bm_id ? await tokensIn(account.owner_bm_id as string) : []
+  const clients = (tokens: string[], most: number) => [...new Set(tokens)].slice(0, most).map((token) => new FacebookClient(token))
+
+  const result = await checkShare(clients([...hinted, ...owners], 4), clients(await tokensIn(String(bmId)), 2), String(account.ad_acc_id), String(bm.bm_id))
+  if (result.state === 'connected') await batch([appendLinkStatement(BM_AD_ACCOUNTS, String(bmId), [String(adAccountId)])])
+  res.json(result)
+})
