@@ -18,7 +18,16 @@ export interface Slots {
 
 export type SlotKey = keyof Slots
 
-export const EMPTY: Slots = { profiles: [], backupProfiles: [], bms: [], backupBms: [], adAccounts: [], backupAdAccounts: [], pages: [], pixels: [] }
+export const EMPTY: Slots = {
+  profiles: [],
+  backupProfiles: [],
+  bms: [],
+  backupBms: [],
+  adAccounts: [],
+  backupAdAccounts: [],
+  pages: [],
+  pixels: [],
+}
 // (a setup saved before 2026-12-24 may still carry a `waiting` list of shares marked as sent: it is ignored)
 export const SLOT_KEYS = Object.keys(EMPTY) as SlotKey[]
 
@@ -89,7 +98,11 @@ export const isDown = (item: Item) => item.kind in ROWS && statusTone(item.statu
 // Jay, 2026-12-24: nothing = no page-like campaign ran; up to $2 = page likes running, first bill not paid;
 // up to $20 = page likes, first bill probably paid; more = in real use.
 export const STAGES = ['Not started', 'Page likes, first bill not paid', 'Page likes, first bill probably paid', 'Active'] as const
-export function stageOf(account: Item): { step: 0 | 1 | 2 | 3; label: string; spent: number } {
+export function stageOf(account: Item): {
+  step: 0 | 1 | 2 | 3
+  label: string
+  spent: number
+} {
   const spent = Number(account.record.fields['Amount Spent']) || 0
   const step = spent <= 0 ? 0 : spent <= 2 ? 1 : spent <= 20 ? 2 : 3
   return { step, label: STAGES[step], spent }
@@ -142,7 +155,11 @@ export interface Link {
 }
 
 export function linksOf(r: Resolved, item: Item): Link[] {
-  const link = (target: Item, ok: boolean, employee = false): Link => ({ target, ok, employee })
+  const link = (target: Item, ok: boolean, employee = false): Link => ({
+    target,
+    ok,
+    employee,
+  })
   const up = (items: Item[]) => items.filter((other) => !isDown(other))
   if (item.kind === 'profile') {
     return [...up(r.bms).map((bm) => link(bm, inBm(item, bm), inBm(item, bm) && roleIn(item, bm) === 'employee')), ...r.pages.map((page) => link(page, profileHasPage(item, page)))]
@@ -195,9 +212,7 @@ export function bestBackup(r: Resolved, item: Item): Item | undefined {
     const links = linksOf(r, other)
     return links.length ? links.filter((link) => link.ok).length / links.length : 0
   }
-  return r[ROWS[item.kind as RowKind].backup]
-    .filter((other) => !isDown(other))
-    .sort((a, b) => share(b) - share(a))[0]
+  return r[ROWS[item.kind as RowKind].backup].filter((other) => !isDown(other)).sort((a, b) => share(b) - share(a))[0]
 }
 
 // How many ways in an ad account has: business managers of this setup that hold it, and working
@@ -205,7 +220,11 @@ export function bestBackup(r: Resolved, item: Item): Item | undefined {
 export function waysIn(r: Resolved, account: Item) {
   const holders = r.allBms.filter((bm) => !isDown(bm) && bmHasAccount(bm, account))
   const people = r.allProfiles.filter((profile) => !isDeadProfile(profile) && holders.some((bm) => inBm(profile, bm)))
-  return { bms: holders.length, profiles: people.length, safe: holders.length >= 2 && people.length >= 2 }
+  return {
+    bms: holders.length,
+    profiles: people.length,
+    safe: holders.length >= 2 && people.length >= 2,
+  }
 }
 
 // One missing link, in words, with who can do it. `weight` orders the list: most useful first.
@@ -337,7 +356,11 @@ export function shareHelp(data: Data, r: Resolved, account: Item, bm: Item): Sha
       .sort((a, b) => Number(inSetup.has(b.id)) - Number(inSetup.has(a.id)) || Number(roleIn(b, business) === 'admin') - Number(roleIn(a, business) === 'admin') || a.name.localeCompare(b.name))
   const owner = ownerOf(data, account)
   const ownerAdmins = owner?.fbId ? adminsOf(owner) : []
-  const plain = (name: string) => name.toLowerCase().replace(/[^a-z0-9 ]/g, '').trim()
+  const plain = (name: string) =>
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9 ]/g, '')
+      .trim()
   const personalOwner = owner ? undefined : data.profiles.find((profile) => plain(profile.name).length > 3 && plain(account.name).includes(plain(profile.name)))
   const accountSettings = `https://adsmanager.facebook.com/adsmanager/manage/ad_account_settings/ad_account_setup?act=${account.fbId}`
   // what follows # is not sent to Facebook: it only keeps the id to paste in sight, in the address bar
@@ -349,11 +372,18 @@ export function shareHelp(data: Data, r: Resolved, account: Item, bm: Item): Sha
       link: `${SETTINGS}/ad_accounts?business_id=${bm.fbId}#request-${account.fbId}`,
       paste: account.fbId,
       accept: owner?.fbId
-        ? { at: owner, openAs: ownerAdmins, link: `${SETTINGS}/requests?business_id=${owner.fbId}` }
+        ? {
+            at: owner,
+            openAs: ownerAdmins,
+            link: `${SETTINGS}/requests?business_id=${owner.fbId}`,
+          }
         : // A personal ad account has no business: the request waits on the account itself and the profile that
           // owns it accepts (seen 2026-12-24: Caden Dugue's account showed KF BM 01 as CLIENT_RESPONSE_PENDING).
           // The owner is not stored, so it is the profile the account is named after, when there is one.
-          { openAs: personalOwner ? [personalOwner] : [], link: accountSettings },
+          {
+            openAs: personalOwner ? [personalOwner] : [],
+            link: accountSettings,
+          },
     },
   ]
   ways.push(
@@ -375,5 +405,11 @@ export function shareHelp(data: Data, r: Resolved, account: Item, bm: Item): Sha
           paste: bm.fbId,
         },
   )
-  return { account, bm, ownerBm: owner?.fbId ? owner : undefined, ownerProfile: personalOwner, ways }
+  return {
+    account,
+    bm,
+    ownerBm: owner?.fbId ? owner : undefined,
+    ownerProfile: personalOwner,
+    ways,
+  }
 }

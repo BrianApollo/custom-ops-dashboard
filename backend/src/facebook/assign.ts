@@ -4,7 +4,12 @@ import type { FacebookClient, FbObject } from '../lib/facebook'
 // and run them. The first list of tasks is tried, then the shorter one (some pages and pixels refuse the full
 // list). The same calls were run by hand on KF BM 01 on 2026-12-18 (skill accotta-pixel-share).
 const SYSTEM_USER_ASSETS = [
-  { kind: 'ad account', edges: ['owned_ad_accounts', 'client_ad_accounts'], assigned: 'assigned_ad_accounts', tasks: [['MANAGE', 'ADVERTISE', 'ANALYZE']] },
+  {
+    kind: 'ad account',
+    edges: ['owned_ad_accounts', 'client_ad_accounts'],
+    assigned: 'assigned_ad_accounts',
+    tasks: [['MANAGE', 'ADVERTISE', 'ANALYZE']],
+  },
   {
     kind: 'page',
     edges: ['owned_pages', 'client_pages'],
@@ -45,7 +50,10 @@ export async function assignToSystemUser(admin: Pick<FacebookClient, 'list' | 'b
     // "nothing" there would report a business as done when it was never looked at.
     const held = new Map<string, FbObject>()
     for (const edge of group.edges) {
-      const items = await admin.list(`${fbBmId}/${edge}`, { fields: group.kind === 'pixel' ? 'id,name,is_unavailable' : 'id,name', limit: 200 })
+      const items = await admin.list(`${fbBmId}/${edge}`, {
+        fields: group.kind === 'pixel' ? 'id,name,is_unavailable' : 'id,name',
+        limit: 200,
+      })
       // A pixel Facebook has switched off for ads is left out: assigning it is refused every time
       // (seen on Dolla H 2, 2026-12-24: 6 of its 7 shared pixels) and it could not be used anyway.
       for (const item of items) if (!item.is_unavailable) held.set(bare(item.id), item)
@@ -53,15 +61,29 @@ export async function assignToSystemUser(admin: Pick<FacebookClient, 'list' | 'b
     // what the system user has already
     const has = new Map<string, string[]>()
     if (group.assigned) {
-      const mine = await admin.list(`${systemUserId}/${group.assigned}`, { fields: 'id,tasks', limit: 200 })
+      const mine = await admin.list(`${systemUserId}/${group.assigned}`, {
+        fields: 'id,tasks',
+        limit: 200,
+      })
       for (const item of mine) has.set(bare(item.id), (item.tasks as string[] | undefined) ?? [...group.tasks[0]])
     } else {
       const ids = [...held.keys()]
       for (let from = 0; from < ids.length; from += 50) {
         const chunk = ids.slice(from, from + 50)
-        const query = new URLSearchParams({ business: fbBmId, fields: 'id,tasks', limit: '200' }).toString()
+        const query = new URLSearchParams({
+          business: fbBmId,
+          fields: 'id,tasks',
+          limit: '200',
+        }).toString()
         // a pixel whose list cannot be read is simply assigned again, which changes nothing
-        const results = await admin.batch(chunk.map((id) => ({ method: 'GET' as const, relative_url: `${id}/assigned_users?${query}` }))).catch(() => [])
+        const results = await admin
+          .batch(
+            chunk.map((id) => ({
+              method: 'GET' as const,
+              relative_url: `${id}/assigned_users?${query}`,
+            })),
+          )
+          .catch(() => [])
         results.forEach((result, index) => {
           const me = ((result.body?.data as FbObject[] | undefined) ?? []).find((user) => String(user.id) === systemUserId)
           if (me) has.set(chunk[index], (me.tasks as string[] | undefined) ?? [])
@@ -88,13 +110,22 @@ export async function assignToSystemUser(admin: Pick<FacebookClient, 'list' | 'b
           chunk.map((item) => ({
             method: 'POST' as const,
             relative_url: `${item.id}/assigned_users`,
-            body: new URLSearchParams({ user: systemUserId, tasks: JSON.stringify(tasks), business: fbBmId }).toString(),
+            body: new URLSearchParams({
+              user: systemUserId,
+              tasks: JSON.stringify(tasks),
+              business: fbBmId,
+            }).toString(),
           })),
         )
         results.forEach((result, index) => {
           if (!result.error) outcome.assigned++
           else if (attempt < group.tasks.length - 1) refused.push(chunk[index])
-          else outcome.failed.push({ kind: group.kind, name: String(chunk[index].name ?? chunk[index].id), message: result.error })
+          else
+            outcome.failed.push({
+              kind: group.kind,
+              name: String(chunk[index].name ?? chunk[index].id),
+              message: result.error,
+            })
         })
       }
       todo = refused

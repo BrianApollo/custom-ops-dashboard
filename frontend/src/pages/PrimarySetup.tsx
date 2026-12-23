@@ -1,6 +1,6 @@
-import { ArrowLeftRight, Check, ChevronDown, Link2, Plus, RefreshCcw, ShieldCheck, Trash2, X } from 'lucide-react'
-import { Popover, ToggleGroup } from 'radix-ui'
-import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { ArrowLeftRight, ArrowRight, Check, ChevronDown, Copy, Link2, Plus, RefreshCcw, ShieldCheck, Trash2, X } from 'lucide-react'
+import { Popover } from 'radix-ui'
+import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useAuth } from '../auth'
 import {
   accountHasPixel,
@@ -55,7 +55,13 @@ import { useRecords } from '../data'
 import { api, ApiError, text, type ApiRecord } from '../lib/api'
 
 const CURRENT_KEY = 'ops.primarySetup'
-const TEXT: Record<Tone, string> = { green: 'text-emerald-700', amber: 'text-amber-700', red: 'text-red-700', blue: 'text-blue-700', neutral: 'text-neutral-600' }
+const TEXT: Record<Tone, string> = {
+  green: 'text-emerald-700',
+  amber: 'text-amber-700',
+  red: 'text-red-700',
+  blue: 'text-blue-700',
+  neutral: 'text-neutral-600',
+}
 const ROW_LABEL = 'pt-2.5 text-[11px] font-bold tracking-wider whitespace-nowrap text-neutral-500 uppercase'
 
 interface SyncState {
@@ -198,7 +204,10 @@ export function PrimarySetup() {
     setSlots(next)
     setNotice('')
     try {
-      await api(`/data/fb_setups/${current.id}`, { method: 'PATCH', body: { fields: { Slots: JSON.stringify(next) } } })
+      await api(`/data/fb_setups/${current.id}`, {
+        method: 'PATCH',
+        body: { fields: { Slots: JSON.stringify(next) } },
+      })
       setups.reload()
     } catch (err) {
       fail(err)
@@ -221,7 +230,11 @@ export function PrimarySetup() {
   // a dead asset gives its place to a backup, which leaves the backups
   function swap(dead: Item, backup: Item) {
     const row = ROWS[dead.kind as RowKind]
-    void save({ ...slots, [row.main]: slots[row.main].map((id) => (id === dead.id ? backup.id : id)), [row.backup]: slots[row.backup].filter((id) => id !== backup.id) })
+    void save({
+      ...slots,
+      [row.main]: slots[row.main].map((id) => (id === dead.id ? backup.id : id)),
+      [row.backup]: slots[row.backup].filter((id) => id !== backup.id),
+    })
     setPicked('')
   }
 
@@ -229,7 +242,12 @@ export function PrimarySetup() {
     try {
       const record = await api<ApiRecord>('/data/fb_setups', {
         method: 'POST',
-        body: { fields: { Name: `Setup ${(setups.records?.length ?? 0) + 1}`, Slots: JSON.stringify(EMPTY) } },
+        body: {
+          fields: {
+            Name: `Setup ${(setups.records?.length ?? 0) + 1}`,
+            Slots: JSON.stringify(EMPTY),
+          },
+        },
       })
       setWanted(record.id)
       setPicked('')
@@ -242,7 +260,10 @@ export function PrimarySetup() {
   async function rename() {
     if (!current || name.trim() === text(current, 'Name') || !name.trim()) return
     try {
-      await api(`/data/fb_setups/${current.id}`, { method: 'PATCH', body: { fields: { Name: name.trim() } } })
+      await api(`/data/fb_setups/${current.id}`, {
+        method: 'PATCH',
+        body: { fields: { Name: name.trim() } },
+      })
       setups.reload()
     } catch (err) {
       fail(err)
@@ -282,7 +303,15 @@ export function PrimarySetup() {
       return true
     }
     for (const [index, bm] of bms.entries()) {
-      setSync({ total: profiles.length, synced, current: `${bm.name} system user`, step: index, steps, given, failed: [...failed] })
+      setSync({
+        total: profiles.length,
+        synced,
+        current: `${bm.name} system user`,
+        step: index,
+        steps,
+        given,
+        failed: [...failed],
+      })
       try {
         const res = await api<AssignResult>(`/facebook/business-managers/${bm.id}/system-user/assign`, { method: 'POST' })
         given += res.assigned
@@ -295,7 +324,15 @@ export function PrimarySetup() {
       }
     }
     for (const [index, profile] of profiles.entries()) {
-      setSync({ total: profiles.length, synced, current: profile.name, step: bms.length + index, steps, given, failed: [...failed] })
+      setSync({
+        total: profiles.length,
+        synced,
+        current: profile.name,
+        step: bms.length + index,
+        steps,
+        given,
+        failed: [...failed],
+      })
       try {
         const { counts } = await api<{ counts: SyncCounts }>(`/facebook/profiles/${profile.id}/sync`, { method: 'POST' })
         if (counts.errors) failed.push(`${profile.name}: some of it could not be read`)
@@ -306,7 +343,14 @@ export function PrimarySetup() {
       }
     }
     syncing.current = false
-    setSync({ total: profiles.length, synced, step: steps, steps, given, failed })
+    setSync({
+      total: profiles.length,
+      synced,
+      step: steps,
+      steps,
+      given,
+      failed,
+    })
     reload()
   }
 
@@ -336,7 +380,12 @@ export function PrimarySetup() {
   const candidates = (items: Item[]): Option[] =>
     items
       .filter((item) => !item.hidden && !used.has(item.id) && !isDeadProfile(item))
-      .map((item) => ({ value: item.id, label: item.name, detail: item.fbId, badge: item.status || undefined }))
+      .map((item) => ({
+        value: item.id,
+        label: item.name,
+        detail: item.fbId,
+        badge: item.status || undefined,
+      }))
   const steps = levels(r)
   const dead = [...r.profiles, ...r.bms, ...r.adAccounts].filter(isDown)
   const open = (id: string) => {
@@ -344,7 +393,10 @@ export function PrimarySetup() {
     setPicked('')
   }
   const syncable = r.allProfiles.filter((profile) => profile.record.fields.hasToken && !isDeadProfile(profile))
-  const lastSyncs = r.allProfiles.map((profile) => text(profile.record, 'Last Sync')).filter(Boolean).sort()
+  const lastSyncs = r.allProfiles
+    .map((profile) => text(profile.record, 'Last Sync'))
+    .filter(Boolean)
+    .sort()
   const isSyncing = sync?.current !== undefined
   const pickedItem = data.byKey.get(picked)
   const pickedKey = pickedItem && SLOT_KEYS.find((key) => slots[key].includes(pickedItem.id))
@@ -513,7 +565,7 @@ export function PrimarySetup() {
         />
       )}
 
-      {level && <LevelTable r={r} data={data} n={level} level={steps[level - 1]} />}
+      {level && <LevelTable r={r} data={data} n={level} level={steps[level - 1]} onChanged={reload} />}
     </Roles.Provider>
   )
 }
@@ -527,7 +579,18 @@ function Ring({ have, need, className = 'size-[22px]' }: { have: number; need: n
     <svg viewBox="0 0 22 22" className={`${className} shrink-0 -rotate-90`} role="img" aria-label={label}>
       <title>{label}</title>
       <circle cx="11" cy="11" r="8" fill="none" strokeWidth="4" className="stroke-neutral-200" />
-      {need > 0 && have > 0 && <circle cx="11" cy="11" r="8" fill="none" strokeWidth="4" strokeLinecap="round" strokeDasharray={`${round * share} ${round}`} className={share === 1 ? 'stroke-emerald-600' : 'stroke-amber-500'} />}
+      {need > 0 && have > 0 && (
+        <circle
+          cx="11"
+          cy="11"
+          r="8"
+          fill="none"
+          strokeWidth="4"
+          strokeLinecap="round"
+          strokeDasharray={`${round * share} ${round}`}
+          className={share === 1 ? 'stroke-emerald-600' : 'stroke-amber-500'}
+        />
+      )}
     </svg>
   )
 }
@@ -550,7 +613,11 @@ function trouble(item: Item): { tone: Tone; label: string } | undefined {
   if (tone === 'red' || tone === 'amber') return { tone, label: item.status }
   if (item.kind === 'profile') {
     const token = tokenState(item.record)
-    if (token.tone !== 'green') return { tone: token.tone === 'red' ? 'red' : 'amber', label: token.label }
+    if (token.tone !== 'green')
+      return {
+        tone: token.tone === 'red' ? 'red' : 'amber',
+        label: token.label,
+      }
   }
   if (item.kind === 'bm' && !item.record.fields.hasToken) return { tone: 'amber', label: 'No system user token' }
   return undefined
@@ -579,7 +646,12 @@ function Tile({ r, item, mark, onPick }: { r: Resolved; item: Item; mark?: Mark;
     part: 'border-amber-400 hover:border-amber-500',
     down: 'border-red-400 hover:border-red-500',
   }
-  const INK = { none: 'text-neutral-500', done: 'text-emerald-600', part: 'text-amber-500', down: 'text-red-500' }
+  const INK = {
+    none: 'text-neutral-500',
+    done: 'text-emerald-600',
+    part: 'text-amber-500',
+    down: 'text-red-500',
+  }
   const ways = item.kind === 'adAccount' && state !== 'down' ? waysIn(r, item) : undefined
   // a short pop when the ring closes while the page is open
   const [pop, setPop] = useState(false)
@@ -627,7 +699,8 @@ function Tile({ r, item, mark, onPick }: { r: Resolved; item: Item; mark?: Mark;
 // All three open the same searchable picker (the shared Combobox).
 const ADD_LOOK = {
   slot: 'flex h-[42px] w-56 items-center justify-center gap-1.5 rounded-xl border-[1.5px] border-dashed border-neutral-300 text-sm text-neutral-400 hover:border-blue-600 hover:bg-blue-50/50 hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-blue-700',
-  bonus: 'flex h-[42px] w-56 items-center justify-center gap-1.5 rounded-xl border-[1.5px] border-dashed border-neutral-200 text-sm text-neutral-300 hover:border-blue-600 hover:bg-blue-50/50 hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-blue-700',
+  bonus:
+    'flex h-[42px] w-56 items-center justify-center gap-1.5 rounded-xl border-[1.5px] border-dashed border-neutral-200 text-sm text-neutral-300 hover:border-blue-600 hover:bg-blue-50/50 hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-blue-700',
   plus: 'flex size-[42px] items-center justify-center rounded-full border-[1.5px] border-neutral-300 text-neutral-500 hover:border-blue-600 hover:bg-blue-50 hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-blue-700',
 }
 
@@ -730,7 +803,11 @@ function Needed({ kind, items, options, onAdd, onRemove }: { kind: Kind; items: 
                 <span className="min-w-0 flex-1 truncate" title={item.name}>
                   {item.name}
                 </span>
-                <button onClick={() => onRemove(item.id)} aria-label={`Remove ${item.name}`} className="inline-flex size-6 items-center justify-center rounded text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900">
+                <button
+                  onClick={() => onRemove(item.id)}
+                  aria-label={`Remove ${item.name}`}
+                  className="inline-flex size-6 items-center justify-center rounded text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900"
+                >
                   <X className="size-3.5" />
                 </button>
               </li>
@@ -840,7 +917,13 @@ function LevelButton({ n, level, done, current, open, onOpen }: { n: number; lev
     const timer = setTimeout(() => setPop(false), 700)
     return () => clearTimeout(timer)
   }, [done])
-  const edge = open ? 'border-blue-700 ring-2 ring-blue-700/20' : done ? 'border-emerald-500 hover:border-emerald-600' : current ? 'border-amber-400 hover:border-amber-500' : 'border-neutral-200 hover:border-neutral-400'
+  const edge = open
+    ? 'border-blue-700 ring-2 ring-blue-700/20'
+    : done
+      ? 'border-emerald-500 hover:border-emerald-600'
+      : current
+        ? 'border-amber-400 hover:border-amber-500'
+        : 'border-neutral-200 hover:border-neutral-400'
   return (
     <button
       onClick={onOpen}
@@ -872,12 +955,10 @@ function LevelButton({ n, level, done, current, open, onOpen }: { n: number; lev
 
 // One level's table. Level 1 is reach by any route (plain crosses); levels 2 and 3 are the wiring. Backups are listed after the main rows, lighter: they are not part of the count.
 // The share plan for the level (what to do, most useful first) stays folded away until asked for.
-function LevelTable({ r, data, n, level }: { r: Resolved; data: Data; n: number; level: Level }) {
+function LevelTable({ r, data, n, level, onChanged }: { r: Resolved; data: Data; n: number; level: Level; onChanged: () => void }) {
   const [plan, setPlan] = useState(false)
   // the share whose link was copied last: its steps stay on screen until closed
   const [help, setHelp] = useState<ShareHelp>()
-  // which way the staff member prefers; it stays chosen from one share to the next
-  const [wayKind, setWayKind] = useState<ShareWay['kind']>('request')
   const [copied, setCopied] = useState('')
   async function copy(value: string) {
     try {
@@ -901,7 +982,18 @@ function LevelTable({ r, data, n, level }: { r: Resolved; data: Data; n: number;
         </span>
       </h2>
       {n === 1 && (
-        <Grid title="Ad accounts – Profiles" spare={spare} rows={r.allAccounts} groups={[{ kind: 'profile', columns: r.allProfiles, cell: (account, profile) => ({ ok: reaches(profile, account) }) }]} />
+        <Grid
+          title="Ad accounts – Profiles"
+          spare={spare}
+          rows={r.allAccounts}
+          groups={[
+            {
+              kind: 'profile',
+              columns: r.allProfiles,
+              cell: (account, profile) => ({ ok: reaches(profile, account) }),
+            },
+          ]}
+        />
       )}
       {n === 2 && (
         <Grid
@@ -918,77 +1010,50 @@ function LevelTable({ r, data, n, level }: { r: Resolved; data: Data; n: number;
                 return role === 'admin' ? { ok: true, label: 'Admin' } : role === 'employee' ? { ok: true, label: 'Employee', tone: 'amber' as Tone } : { ok: true }
               },
             },
-            { kind: 'page', columns: r.pages, cell: (profile, page) => ({ ok: profileHasPage(profile, page) }) },
+            {
+              kind: 'page',
+              columns: r.pages,
+              cell: (profile, page) => ({ ok: profileHasPage(profile, page) }),
+            },
           ]}
         />
-      )}
-      {n === 3 && help && (
-        <div role="status" className="mb-3 rounded-xl border-[1.5px] border-blue-600 px-4 py-3 text-sm">
-          <div className="flex items-start gap-2">
-            <p className="flex flex-1 flex-wrap items-center gap-x-2.5 gap-y-1 font-semibold">
-              {help.account.name} → {help.bm.name}
-              {/* who holds the account decides where a request is accepted */}
-              {help.ownerBm ? (
-                <span data-owner="bm" className="rounded-full border border-neutral-300 px-2 py-0.5 text-xs font-medium text-neutral-600">
-                  Owned by the BM {help.ownerBm.name}: a request is accepted in that BM
-                </span>
-              ) : (
-                <span data-owner="personal" className="rounded-full border border-amber-400 px-2 py-0.5 text-xs font-medium text-amber-700">
-                  Personal ad account{help.ownerProfile ? ` of ${help.ownerProfile.name}` : ''}: a request is accepted by that profile, not in a BM
-                </span>
-              )}
-            </p>
-            <button onClick={() => setHelp(undefined)} aria-label="Close" className="inline-flex size-6 items-center justify-center rounded text-neutral-500 hover:bg-neutral-100">
-              <X className="size-4" />
-            </button>
-          </div>
-          <ToggleGroup.Root
-            type="single"
-            value={wayKind}
-            onValueChange={(value) => {
-              if (!value) return
-              setWayKind(value as ShareWay['kind'])
-              // the chosen way's link replaces the other on the clipboard, so a paste cannot open the wrong screen
-              const way = help.ways.find((other) => other.kind === value)
-              if (way) void copy(way.link)
-            }}
-            aria-label="How to share it"
-            className="mt-2.5 inline-flex rounded-lg border border-neutral-300 p-0.5"
-          >
-            {help.ways.map((way) => (
-              <ToggleGroup.Item key={way.kind} value={way.kind} className="rounded-md px-3 py-1 text-sm text-neutral-600 data-[state=on]:bg-blue-700 data-[state=on]:font-medium data-[state=on]:text-white">
-                {way.kind === 'request' ? 'Request it' : 'Send it'}
-                <span className="ml-1.5 text-xs opacity-80">from {way.fromName}</span>
-              </ToggleGroup.Item>
-            ))}
-          </ToggleGroup.Root>
-          {help.ways
-            .filter((way) => way.kind === wayKind)
-            .map((way) => (
-              <ShareSteps key={way.kind} way={way} help={help} copied={copied} onCopy={copy} />
-            ))}
-        </div>
       )}
       {n === 3 && (
-        <Grid
-          title="Ad accounts – BMs"
-          spare={spare}
-          rows={r.allAccounts}
-          onShare={(share) => {
-            setHelp(share)
-            // the chosen way's link is on the clipboard straight away
-            void copy((share.ways.find((way) => way.kind === wayKind) ?? share.ways[0]).link)
-          }}
-          groups={[
-            {
-              kind: 'bm',
-              columns: r.allBms,
-              // a missing share comes with the link and steps to do it by hand; dead assets get none
-              cell: (account, bm) => (bmHasAccount(bm, account) ? { ok: true } : { ok: false, share: isDown(account) || isDown(bm) ? undefined : shareHelp(data, r, account, bm) }),
-            },
-            { kind: 'pixel', columns: r.pixels, cell: (account, pixel) => ({ ok: accountHasPixel(account, pixel) }) },
-          ]}
-        />
+        // the box takes the width of the table under it (never narrower than two cards need)
+        <div className="w-fit max-w-full min-w-[min(46rem,100%)]">
+          {help && <ShareBox help={help} copied={copied} onCopy={copy} onClose={() => setHelp(undefined)} onChanged={onChanged} />}
+          <Grid
+            title="Ad accounts – BMs"
+            spare={spare}
+            rows={r.allAccounts}
+            onShare={(share) => {
+              setHelp(share)
+              // the request's link is on the clipboard straight away; the other card has its own button
+              void copy(share.ways[0].link)
+            }}
+            groups={[
+              {
+                kind: 'bm',
+                columns: r.allBms,
+                // a missing share comes with the link and steps to do it by hand; dead assets get none
+                cell: (account, bm) =>
+                  bmHasAccount(bm, account)
+                    ? { ok: true }
+                    : {
+                        ok: false,
+                        share: isDown(account) || isDown(bm) ? undefined : shareHelp(data, r, account, bm),
+                      },
+              },
+              {
+                kind: 'pixel',
+                columns: r.pixels,
+                cell: (account, pixel) => ({
+                  ok: accountHasPixel(account, pixel),
+                }),
+              },
+            ]}
+          />
+        </div>
       )}
       {list.length > 0 && (
         <>
@@ -1021,77 +1086,221 @@ interface Cell {
   share?: ShareHelp
 }
 
-// One way of getting an ad account into a business, as numbered steps: where it is sent from, who opens
-// AdsPower, the link, what to paste, and for a request where it is accepted.
-function ShareSteps({ way, help, copied, onCopy }: { way: ShareWay; help: ShareHelp; copied: string; onCopy: (value: string) => void }) {
+// The two ways wear their own colour, so staff can tell at a glance which one they are following
+const WAY = {
+  request: {
+    title: 'Request it',
+    top: 'border-t-blue-600',
+    ink: 'text-blue-700',
+    dot: 'bg-blue-600',
+    on: 'border-blue-600 ring-2 ring-blue-600/20',
+    button: 'bg-blue-700 hover:bg-blue-800',
+  },
+  send: {
+    title: 'Send it',
+    top: 'border-t-violet-600',
+    ink: 'text-violet-700',
+    dot: 'bg-violet-600',
+    on: 'border-violet-600 ring-2 ring-violet-600/20',
+    button: 'bg-violet-700 hover:bg-violet-800',
+  },
+} as const
+
+interface ShareCheck {
+  state: 'connected' | 'pending' | 'none' | 'unknown'
+  detail?: string
+}
+
+// What opens when "Copy link" beside a cross is pressed: the two ways to get this ad account into this business,
+// side by side, and a button that asks Facebook about this one share (no whole sync).
+function ShareBox({ help, copied, onCopy, onClose, onChanged }: { help: ShareHelp; copied: string; onCopy: (value: string) => void; onClose: () => void; onChanged: () => void }) {
+  const { expire } = useAuth()
+  const [checking, setChecking] = useState(false)
+  const [result, setResult] = useState<ShareCheck>()
+  const AccountIcon = KINDS.adAccount.icon
+  const BmIcon = KINDS.bm.icon
+  // a new share starts with no answer
+  useEffect(() => setResult(undefined), [help.account.id, help.bm.id])
+
+  async function check() {
+    setChecking(true)
+    try {
+      // who might be able to see the account: everyone the steps name (the owner of a personal account is only known here)
+      const profileIds = [
+        ...new Set([...(help.ownerProfile ? [help.ownerProfile.id] : []), ...help.ways.flatMap((way) => [...way.openAs, ...(way.accept?.openAs ?? [])]).map((profile) => profile.id)]),
+      ]
+      const answer = await api<ShareCheck>('/facebook/shares/check', {
+        method: 'POST',
+        body: { adAccountId: help.account.id, bmId: help.bm.id, profileIds },
+      })
+      setResult(answer)
+      // connected: the server has written the link, so the cross becomes a tick on reload
+      if (answer.state === 'connected') onChanged()
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) expire()
+      else setResult({ state: 'unknown', detail: (err as Error).message })
+    }
+    setChecking(false)
+  }
+
+  const RESULT = {
+    connected: {
+      text: `Done. ${help.account.name} is in ${help.bm.name}.`,
+      look: 'border-emerald-500 text-emerald-700',
+    },
+    pending: {
+      text: 'The request is on Facebook, waiting to be accepted.',
+      look: 'border-blue-500 text-blue-700',
+    },
+    none: {
+      text: 'Not on Facebook yet.',
+      look: 'border-neutral-300 text-neutral-700',
+    },
+    unknown: {
+      text: 'Could not check.',
+      look: 'border-amber-400 text-amber-700',
+    },
+  }
+  return (
+    <div role="status" className="mb-3 w-0 min-w-full rounded-2xl border-[1.5px] border-neutral-300 bg-white p-4 text-sm shadow-sm">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <p className="flex items-center gap-2 text-base font-semibold">
+          <AccountIcon className="size-4 text-neutral-500" />
+          {help.account.name}
+          <ArrowRight className="size-4 text-neutral-400" />
+          <BmIcon className="size-4 text-neutral-500" />
+          {help.bm.name}
+        </p>
+        {/* who holds the account decides where a request is accepted */}
+        {help.ownerBm ? (
+          <span data-owner="bm" className="rounded-full border border-neutral-300 px-2.5 py-0.5 text-xs font-medium text-neutral-600">
+            Owned by the BM {help.ownerBm.name}
+          </span>
+        ) : (
+          <span data-owner="personal" className="rounded-full border border-amber-400 px-2.5 py-0.5 text-xs font-medium text-amber-700">
+            Personal ad account
+            {help.ownerProfile ? ` of ${help.ownerProfile.name}` : ''}
+          </span>
+        )}
+        <span className="flex-1" />
+        <button onClick={onClose} aria-label="Close" className="inline-flex size-7 items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-100">
+          <X className="size-4" />
+        </button>
+      </div>
+
+      <div className="mt-3 grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(19rem,1fr))]">
+        {help.ways.map((way) => (
+          <ShareCard key={way.kind} way={way} help={help} copied={copied} onCopy={onCopy} />
+        ))}
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <button onClick={check} disabled={checking} className={button.secondary}>
+          <RefreshCcw className={`size-4 ${checking ? 'animate-spin' : ''}`} />
+          {checking ? 'Checking…' : 'Check on Facebook'}
+        </button>
+        {result ? (
+          <span data-check={result.state} className={`inline-flex items-center gap-1.5 rounded-full border-[1.5px] px-3 py-1 font-medium ${RESULT[result.state].look}`}>
+            {result.state === 'connected' && <Check className="size-4" strokeWidth={3} />}
+            {RESULT[result.state].text}
+            {result.state === 'unknown' && result.detail ? ` ${result.detail}` : ''}
+          </span>
+        ) : (
+          <span className="text-xs text-neutral-500">Press it when you are done: it looks at this one share only.</span>
+        )}
+      </div>
+    </div>
+  )
+}
+
+// One way, as a card in its own colour: where it is sent from, a big Copy link button, and the steps
+function ShareCard({ way, help, copied, onCopy }: { way: ShareWay; help: ShareHelp; copied: string; onCopy: (value: string) => void }) {
+  const look = WAY[way.kind]
   const B = 'font-semibold'
-  const names = (profiles: Item[], of: string) =>
+  const who = (profiles: Item[], fallback: string) =>
     profiles.length ? (
-      <b className={B}>{profiles.slice(0, 3).map((profile) => profile.name).join(' or ')}</b>
+      <b className={B}>
+        {profiles
+          .slice(0, 3)
+          .map((profile) => profile.name)
+          .join(' or ')}
+      </b>
     ) : (
-      <b className={`${B} text-amber-700`}>an admin of {of} (none of our profiles is one)</b>
+      <b className={`${B} text-amber-700`}>{fallback}</b>
     )
-  const copyLink = (link: string, label = 'Copy link') => (
-    <button onClick={() => onCopy(link)} className="inline-flex items-center gap-1 rounded-full border border-neutral-300 px-2 py-0.5 text-xs font-medium text-neutral-700 hover:border-blue-600 hover:text-blue-700">
-      <Link2 className="size-3.5" />
-      {copied === link ? 'Copied' : label}
-    </button>
+  // the card whose link is on the clipboard is the one being followed
+  const on = copied === way.link
+  let n = 0
+  const Step = ({ children }: { children: ReactNode }) => (
+    <li className="flex gap-2.5">
+      <span className={`mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white ${look.dot}`}>{++n}</span>
+      <span className="min-w-0 flex-1">{children}</span>
+    </li>
   )
   return (
-    <section data-way={way.kind} className="mt-2.5 max-w-3xl">
-      <ol className="list-decimal space-y-1.5 pl-5">
-        <li>
-          Open AdsPower as{' '}
-          {way.openAs.length ? names(way.openAs, way.fromName) : way.personal ? <b className={`${B} text-amber-700`}>the profile that owns the account</b> : names(way.openAs, way.fromName)}
-        </li>
-        <li>Paste the link in the address bar {copyLink(way.link)}</li>
+    <section data-way={way.kind} data-on={on} className={`rounded-xl border-[1.5px] border-t-4 bg-white p-3.5 ${look.top} ${on ? look.on : 'border-neutral-200'}`}>
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <h3 className={`text-[11px] font-bold tracking-wider uppercase ${look.ink}`}>{look.title}</h3>
+          <p className="font-semibold">from {way.fromName}</p>
+        </div>
+        <button onClick={() => onCopy(way.link)} className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold text-white ${look.button}`}>
+          {on ? <Check className="size-3.5" strokeWidth={3} /> : <Link2 className="size-3.5" />}
+          {on ? 'Link copied' : 'Copy link'}
+        </button>
+      </div>
+      <ol className="mt-3 space-y-2">
+        <Step>Open AdsPower as {who(way.openAs, way.personal ? 'the profile that owns the account' : `an admin of ${way.fromName} (none of our profiles is one)`)}</Step>
+        <Step>Paste the link in the address bar</Step>
         {way.kind === 'request' ? (
-          <li>
-            Press <b className={B}>Add</b>, then <b className={B}>Request access to an ad account</b>, and paste the ad account ID <CopyId value={way.paste} copied={copied} onCopy={onCopy} />
-          </li>
+          <Step>
+            Press <b className={B}>Add</b>, then <b className={B}>Request access to an ad account</b>, and paste its ID <CopyId value={way.paste} copied={copied} onCopy={onCopy} />
+          </Step>
         ) : way.personal ? (
-          <li>
+          <Step>
             In the ad account's settings, add <b className={B}>{help.bm.name}</b> as a partner with its Business ID <CopyId value={way.paste} copied={copied} onCopy={onCopy} />
-          </li>
+          </Step>
         ) : (
-          <li>
+          <Step>
             Press <b className={B}>Assign partner</b>, choose <b className={B}>Business ID</b>, and paste {help.bm.name}'s ID <CopyId value={way.paste} copied={copied} onCopy={onCopy} />
-          </li>
+          </Step>
         )}
-        <li>{way.kind === 'request' ? 'Ask for full control and send' : 'Give full control and confirm. Nothing to accept.'}</li>
+        <Step>{way.kind === 'request' ? 'Ask for full control and send' : 'Give full control and confirm. Nothing to accept.'}</Step>
         {way.accept && (
-          <li>
-            <b className={B}>Accept it:</b>{' '}
-            {way.accept.at ? (
-              <>
-                open AdsPower as {names(way.accept.openAs, way.accept.at.name)}, paste this link {way.accept.link && copyLink(way.accept.link, 'Copy accept link')} and approve the request from {help.bm.name} in {way.accept.at.name}
-              </>
-            ) : (
-              <>
-                this is a personal ad account, so the request waits on the account itself. Open AdsPower as{' '}
-                {way.accept.openAs.length ? <b className={B}>{way.accept.openAs[0].name}</b> : <b className={`${B} text-amber-700`}>the profile that owns it</b>}, paste this link{' '}
-                {way.accept.link && copyLink(way.accept.link, 'Copy accept link')} and approve {help.bm.name}'s request in the ad account's settings (it also shows under the bell in Ads Manager)
-              </>
+          <Step>
+            <b className={B}>Accept it</b> as {who(way.accept.openAs, way.accept.at ? `an admin of ${way.accept.at.name}` : 'the profile that owns the account')}
+            {way.accept.at ? `, in ${way.accept.at.name}'s requests` : ', in the ad account’s settings (also under the bell in Ads Manager)'}
+            {way.accept.link && (
+              <button
+                onClick={() => onCopy(way.accept!.link!)}
+                className={`ml-2 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 align-middle text-xs font-medium ${copied === way.accept.link ? 'border-emerald-500 text-emerald-700' : 'border-neutral-300 text-neutral-700 hover:border-blue-600 hover:text-blue-700'}`}
+              >
+                {copied === way.accept.link ? <Check className="size-3.5" strokeWidth={3} /> : <Link2 className="size-3.5" />}
+                {copied === way.accept.link ? 'Accept link copied' : 'Copy accept link'}
+              </button>
             )}
-          </li>
+          </Step>
         )}
-        <li>Press Sync here: the cross turns into a tick</li>
       </ol>
     </section>
   )
 }
 
-// an id to paste on Facebook, with its own copy button
+// an id to paste on Facebook, as a small tag with its own copy button
 function CopyId({ value, copied, onCopy }: { value: string; copied: string; onCopy: (value: string) => void }) {
+  const done = copied === value
   return (
-    <>
-      <b className="font-semibold tabular-nums">{value}</b>{' '}
-      <button onClick={() => onCopy(value)} className="text-xs text-blue-700 underline-offset-2 hover:underline">
-        {copied === value ? 'copied' : 'copy ID'}
-      </button>
-    </>
+    <button
+      onClick={() => onCopy(value)}
+      aria-label={`Copy ${value}`}
+      className={`ml-1 inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 align-middle text-[13px] font-semibold tabular-nums ${done ? 'border-emerald-500 text-emerald-700' : 'border-neutral-300 hover:border-blue-600 hover:text-blue-700'}`}
+    >
+      {value}
+      {done ? <Check className="size-3.5" strokeWidth={3} /> : <Copy className="size-3.5 text-neutral-400" />}
+    </button>
   )
 }
+
 interface GridGroup {
   kind: Kind
   columns: Item[]
@@ -1103,7 +1312,13 @@ interface GridGroup {
 function Grid({ title, rows, groups, spare, onShare }: { title: string; rows: Item[]; groups: GridGroup[]; spare?: Set<string>; onShare?: (share: ShareHelp) => void }) {
   const shown = groups.filter((group) => group.columns.length)
   // the first column of every group after the first carries the dividing line
-  const columns = shown.flatMap((group, g) => group.columns.map((column, c) => ({ group, column, divide: g > 0 && c === 0 })))
+  const columns = shown.flatMap((group, g) =>
+    group.columns.map((column, c) => ({
+      group,
+      column,
+      divide: g > 0 && c === 0,
+    })),
+  )
   const LINE = 'border-l-2 border-l-neutral-300'
   const GONE = 'text-red-600 line-through'
   // a name, lighter and tagged when it is a backup, with what the profile is used for beside it
