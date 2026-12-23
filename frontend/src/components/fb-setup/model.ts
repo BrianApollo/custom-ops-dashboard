@@ -1,7 +1,7 @@
 // Primary Setup: all of this is plain arithmetic over what Infrastructure already loads
 // (useInfrastructure). Nothing here talks to Facebook or to the server.
 import { text } from '../../lib/api'
-import { isDeadProfile, type Data, type Item, type Tone } from '../infrastructure/model'
+import { isDeadProfile, type Data, type Item } from '../infrastructure/model'
 
 // record ids, as stored in fb_setups.slots
 export interface Slots {
@@ -89,43 +89,26 @@ export function resolve(data: Data, slots: Slots): Resolved {
   return { ...r, allProfiles: [...r.profiles, ...r.backupProfiles], allBms: [...r.bms, ...r.backupBms], allAccounts: [...r.adAccounts, ...r.backupAdAccounts] }
 }
 
-// One line under a card: "BMs 2/3"
-export interface Line {
-  label: string
-  have: number
-  need: number
-  tone: Tone
-  // the names still to connect
-  missing: string[]
-  note?: string
+// Everything one asset should be connected to in this setup, and whether it is.
+// The ring on a tile is the share of these that are there.
+export interface Link {
+  target: Item
+  ok: boolean
+  // connected, but only as an employee of that business
+  employee?: boolean
 }
 
-function line(label: string, targets: Item[], has: (target: Item) => boolean, note?: string): Line | undefined {
-  if (!targets.length) return undefined
-  const missing = targets.filter((target) => !has(target)).map((target) => target.name)
-  const have = targets.length - missing.length
-  return { label, have, need: targets.length, missing, note, tone: missing.length ? 'amber' : note ? 'amber' : 'green' }
-}
-
-const compact = (lines: (Line | undefined)[]) => lines.filter((l): l is Line => l !== undefined)
-
-export function profileLines(r: Resolved, profile: Item): Line[] {
-  // connected but not yet an admin is its own state: it works today, and is still to do
-  const employees = r.allBms.filter((bm) => inBm(profile, bm) && roleIn(profile, bm) === 'employee').length
-  const note = employees ? `${employees} as employee` : undefined
-  return compact([
-    line('BMs', r.bms, (bm) => inBm(profile, bm), note),
-    line('Backup BMs', r.backupBms, (bm) => inBm(profile, bm)),
-    line('Pages', r.pages, (page) => profileHasPage(profile, page)),
-  ])
-}
-
-export function bmLines(r: Resolved, bm: Item): Line[] {
-  return compact([
-    line('Profiles', r.profiles, (profile) => inBm(profile, bm)),
-    line('Backup profiles', r.backupProfiles, (profile) => inBm(profile, bm)),
-    line('Ad accounts', r.allAccounts, (account) => bmHasAccount(bm, account)),
-  ])
+export function linksOf(r: Resolved, item: Item): Link[] {
+  if (item.kind === 'profile') {
+    return [
+      ...r.allBms.map((bm) => ({ target: bm, ok: inBm(item, bm), employee: inBm(item, bm) && roleIn(item, bm) === 'employee' })),
+      ...r.pages.map((page) => ({ target: page, ok: profileHasPage(item, page) })),
+    ]
+  }
+  if (item.kind === 'bm') {
+    return [...r.allProfiles.map((profile) => ({ target: profile, ok: inBm(profile, item) })), ...r.allAccounts.map((account) => ({ target: account, ok: bmHasAccount(item, account) }))]
+  }
+  return [...r.allBms.map((bm) => ({ target: bm, ok: bmHasAccount(bm, item) })), ...r.pixels.map((pixel) => ({ target: pixel, ok: accountHasPixel(item, pixel) }))]
 }
 
 // How many ways in an ad account has: business managers of this setup that hold it, and working
@@ -134,14 +117,6 @@ export function waysIn(r: Resolved, account: Item) {
   const holders = r.allBms.filter((bm) => bmHasAccount(bm, account))
   const people = r.allProfiles.filter((profile) => !isDeadProfile(profile) && holders.some((bm) => inBm(profile, bm)))
   return { bms: holders.length, profiles: people.length, safe: holders.length >= 2 && people.length >= 2 }
-}
-
-export function accountLines(r: Resolved, account: Item): Line[] {
-  return compact([
-    line('BMs', r.bms, (bm) => bmHasAccount(bm, account)),
-    line('Backup BMs', r.backupBms, (bm) => bmHasAccount(bm, account)),
-    line('Pixels', r.pixels, (pixel) => accountHasPixel(account, pixel)),
-  ])
 }
 
 // One missing link, in words, with who can do it. `weight` orders the list: most useful first.
@@ -206,14 +181,4 @@ export function todos(r: Resolved): Todo[] {
     }
   }
   return list.sort((a, b) => b.weight - a.weight || a.text.localeCompare(b.text))
-}
-
-// the headline numbers
-export function summary(r: Resolved) {
-  const list = todos(r)
-  return {
-    missing: list.length,
-    thin: r.allAccounts.filter((account) => !waysIn(r, account).safe).length,
-    accounts: r.allAccounts.length,
-  }
 }

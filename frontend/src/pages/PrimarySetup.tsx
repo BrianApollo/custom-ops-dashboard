@@ -1,57 +1,53 @@
-import { Check, Plus, RefreshCcw, Trash2, X } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Check, ChevronDown, Plus, RefreshCcw, Trash2, X } from 'lucide-react'
+import { Popover } from 'radix-ui'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAuth } from '../auth'
 import {
   accountHasPixel,
-  accountLines,
   bmHasAccount,
-  bmLines,
   BM_SLOTS,
   EMPTY,
   inBm,
+  linksOf,
   parseSlots,
   profileHasPage,
-  profileLines,
   PROFILE_SLOTS,
   resolve,
   roleIn,
-  summary,
   todos,
   waysIn,
-  type Line,
+  type Resolved,
   type SlotKey,
   type Slots,
 } from '../components/fb-setup/model'
-import { isDeadProfile, KINDS, statusTone, tokenState, useInfrastructure, when, type Data, type Item, type Kind, type Tone } from '../components/infrastructure/model'
-import { Badge } from '../components/infrastructure/parts'
-import { button, Combobox, input, Select, Tip } from '../components/ui'
+import { isDeadProfile, KINDS, statusTone, tokenState, useInfrastructure, when, type Item, type Kind, type Tone } from '../components/infrastructure/model'
+import { button, Combobox, Select, Tip } from '../components/ui'
 import { useRecords } from '../data'
 import { api, ApiError, text, type ApiRecord } from '../lib/api'
 
 const CURRENT_KEY = 'ops.primarySetup'
 const TEXT: Record<Tone, string> = { green: 'text-emerald-700', amber: 'text-amber-700', red: 'text-red-700', blue: 'text-blue-700', neutral: 'text-neutral-600' }
+const ROW_LABEL = 'pt-2.5 text-[11px] font-bold tracking-wider text-neutral-500 uppercase'
 
-interface SyncResult {
-  name: string
-  ok: boolean
-  detail: string
-}
 interface SyncState {
   total: number
   current?: string
-  results: SyncResult[]
+  done: number
+  failed: string[]
 }
 interface SyncCounts {
-  bms: number
-  adAccounts: number
-  pixels: number
-  pages: number
   errors: number
+}
+interface Option {
+  value: string
+  label: string
+  detail?: string
+  badge?: string
 }
 
 export function PrimarySetup() {
   const { expire } = useAuth()
-  const { data, error, loading, reload } = useInfrastructure()
+  const { data, error, reload } = useInfrastructure()
   const setups = useRecords('fb_setups', { fields: 'Name,Slots' })
   const [currentId, setCurrentId] = useState(() => localStorage.getItem(CURRENT_KEY) ?? '')
   const [slots, setSlots] = useState<Slots>(EMPTY)
@@ -59,7 +55,8 @@ export function PrimarySetup() {
   const [notice, setNotice] = useState('')
   const [sync, setSync] = useState<SyncState>()
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const [showAllTodos, setShowAllTodos] = useState(false)
+  const [picked, setPicked] = useState('')
+  const [showList, setShowList] = useState(false)
   const syncing = useRef(false)
 
   const current: ApiRecord | undefined = setups.records?.find((record) => record.id === currentId) ?? setups.records?.[0]
@@ -104,6 +101,7 @@ export function PrimarySetup() {
         body: { fields: { Name: `Setup ${(setups.records?.length ?? 0) + 1}`, Slots: JSON.stringify(EMPTY) } },
       })
       setCurrentId(record.id)
+      setPicked('')
       setups.reload()
     } catch (err) {
       fail(err)
@@ -125,6 +123,7 @@ export function PrimarySetup() {
     try {
       await api(`/data/fb_setups/${current.id}`, { method: 'DELETE' })
       setCurrentId('')
+      setPicked('')
       setups.reload()
     } catch (err) {
       fail(err)
@@ -137,238 +136,355 @@ export function PrimarySetup() {
     if (!r || syncing.current) return
     const profiles = r.allProfiles.filter((profile) => profile.record.fields.hasToken && !isDeadProfile(profile))
     syncing.current = true
-    const results: SyncResult[] = []
-    for (const profile of profiles) {
-      setSync({ total: profiles.length, current: profile.name, results: [...results] })
+    const failed: string[] = []
+    for (const [index, profile] of profiles.entries()) {
+      setSync({ total: profiles.length, current: profile.name, done: index, failed: [...failed] })
       try {
         const { counts } = await api<{ counts: SyncCounts }>(`/facebook/profiles/${profile.id}/sync`, { method: 'POST' })
-        results.push({
-          name: profile.name,
-          ok: counts.errors === 0,
-          detail: `${counts.bms} BMs, ${counts.adAccounts} ad accounts, ${counts.pixels} pixels, ${counts.pages} pages${counts.errors ? `, ${counts.errors} could not be read` : ''}`,
-        })
+        if (counts.errors) failed.push(`${profile.name}: some of it could not be read`)
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) {
           syncing.current = false
           expire()
           return
         }
-        results.push({ name: profile.name, ok: false, detail: (err as Error).message })
+        failed.push(`${profile.name}: ${(err as Error).message}`)
       }
     }
     syncing.current = false
-    setSync({ total: profiles.length, results })
+    setSync({ total: profiles.length, done: profiles.length, failed })
     reload()
   }
 
-  const title = (
-    <div>
-      <h1 className="text-2xl font-semibold tracking-tight">Primary Setup</h1>
-      <p className="mt-1 text-sm text-neutral-600">Pick the profiles, Business Managers and ad accounts that work together. The page shows what is still not connected.</p>
-    </div>
-  )
-
   if (error || setups.error) {
     return (
-      <>
-        {title}
-        <div role="alert" className="mt-6 rounded-lg border border-dashed border-red-300 px-4 py-10 text-center text-sm text-red-700">
-          {error ?? setups.error}
-        </div>
-      </>
+      <div role="alert" className="rounded-lg border border-dashed border-red-300 px-4 py-10 text-center text-sm text-red-700">
+        {error ?? setups.error}
+      </div>
     )
   }
-  if (!data || !setups.records || !r) {
-    return (
-      <>
-        {title}
-        <p className="mt-6 rounded-lg border border-dashed border-neutral-300 px-4 py-10 text-center text-sm text-neutral-500">Loading…</p>
-      </>
-    )
-  }
+  if (!data || !setups.records || !r) return <p className="px-4 py-10 text-center text-sm text-neutral-500">Loading…</p>
   if (!current) {
     return (
-      <>
-        {title}
-        <div className="mt-6 rounded-lg border border-dashed border-neutral-300 px-4 py-10 text-center">
-          <p className="text-sm text-neutral-600">No setup yet. A setup is one group of profiles, Business Managers and ad accounts, for example one per product.</p>
-          <button onClick={createSetup} className={`${button.primary} mt-4`}>
-            <Plus className="size-4" />
-            Create the first setup
-          </button>
-          {notice && <p className="mt-3 text-sm text-red-700">{notice}</p>}
-        </div>
-      </>
+      <div className="mx-auto max-w-md px-4 py-16 text-center">
+        <h1 className="text-2xl font-semibold tracking-tight">Primary Setup</h1>
+        <p className="mt-2 text-sm text-neutral-600">One setup per product: its profiles, Business Managers and ad accounts.</p>
+        <button onClick={createSetup} className={`${button.primary} mt-5`}>
+          <Plus className="size-4" />
+          New setup
+        </button>
+        {notice && <p className="mt-3 text-sm text-red-700">{notice}</p>}
+      </div>
     )
   }
 
-  const used = new Set([...slots.profiles, ...slots.backupProfiles, ...slots.bms, ...slots.backupBms, ...slots.adAccounts, ...slots.backupAdAccounts, ...slots.pages, ...slots.pixels])
-  const candidates = (items: Item[]) =>
+  const used = new Set(Object.values(slots).flat())
+  const candidates = (items: Item[]): Option[] =>
     items
       .filter((item) => !item.hidden && !used.has(item.id) && !isDeadProfile(item))
       .map((item) => ({ value: item.id, label: item.name, detail: item.fbId, badge: item.status || undefined }))
-  const sum = summary(r)
   const list = todos(r)
   const syncable = r.allProfiles.filter((profile) => profile.record.fields.hasToken && !isDeadProfile(profile))
   const lastSyncs = r.allProfiles.map((profile) => text(profile.record, 'Last Sync')).filter(Boolean).sort()
   const isSyncing = sync?.current !== undefined
+  const pickedItem = data.byKey.get(picked)
+  const pickedKey = pickedItem && (Object.keys(slots) as SlotKey[]).find((key) => slots[key].includes(pickedItem.id))
+  const toggle = (item: Item) => setPicked(picked === item.key ? '' : item.key)
 
   return (
-    <>
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        {title}
-        <div className="flex flex-wrap items-center gap-2">
-          {setups.records.length > 1 && (
-            <Select
-              label="Setup"
-              value={current.id}
-              options={setups.records.map((record) => ({ value: record.id, label: text(record, 'Name') || 'Unnamed setup' }))}
-              onValueChange={setCurrentId}
-              className="w-44"
-            />
-          )}
-          <button onClick={createSetup} className={button.secondary}>
-            <Plus className="size-4" />
-            New setup
-          </button>
-          <Tip label={syncable.length ? `Re-reads these ${syncable.length} profiles from Facebook and saves what they are connected to` : 'Add a profile that has a token first'}>
-            <button onClick={runSync} disabled={isSyncing || !syncable.length} className={button.primary}>
-              <RefreshCcw className={`size-4 ${isSyncing ? 'animate-spin' : ''}`} />
-              {isSyncing ? `Syncing ${sync.results.length + 1} of ${sync.total}` : 'Sync this setup'}
-            </button>
-          </Tip>
-        </div>
-      </div>
-
-      <div className="mt-5 flex flex-wrap items-center gap-2">
-        <div className="w-64">
-          <input
-            aria-label="Setup name"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            onBlur={rename}
-            onKeyDown={(event) => event.key === 'Enter' && (event.target as HTMLInputElement).blur()}
-            className={`${input} font-medium`}
+    <div className="max-w-6xl">
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          aria-label="Setup name"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          onBlur={rename}
+          onKeyDown={(event) => event.key === 'Enter' && (event.target as HTMLInputElement).blur()}
+          size={Math.max(4, name.length)}
+          className="rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-2xl font-semibold tracking-tight outline-none hover:border-neutral-300 focus:border-blue-700"
+        />
+        {setups.records.length > 1 && (
+          <Select
+            label="Setup"
+            value={current.id}
+            options={setups.records.map((record) => ({ value: record.id, label: text(record, 'Name') || 'Unnamed' }))}
+            onValueChange={(id) => {
+              setCurrentId(id)
+              setPicked('')
+            }}
+            className="w-40"
           />
-        </div>
+        )}
+        <Needed kind="page" items={r.pages} options={candidates(data.pages)} onAdd={(id) => add('pages', id)} onRemove={(id) => remove('pages', id)} />
+        <Needed kind="pixel" items={r.pixels} options={candidates(data.pixels)} onAdd={(id) => add('pixels', id)} onRemove={(id) => remove('pixels', id)} />
+        <span className="flex-1" />
+        <Tip label="New setup">
+          <button onClick={createSetup} aria-label="New setup" className={button.icon}>
+            <Plus className="size-4" />
+          </button>
+        </Tip>
         {confirmDelete ? (
           <>
             <button onClick={deleteSetup} className={`${button.secondary} border-red-300 text-red-700`}>
-              Delete this setup
+              Delete setup
             </button>
             <button onClick={() => setConfirmDelete(false)} className={button.secondary}>
-              Keep it
+              Keep
             </button>
           </>
         ) : (
-          <Tip label="Delete this setup (the profiles and accounts themselves are not touched)">
+          <Tip label="Delete this setup">
             <button onClick={() => setConfirmDelete(true)} aria-label="Delete this setup" className={button.icon}>
               <Trash2 className="size-4" />
             </button>
           </Tip>
         )}
-        <span className="ml-auto text-xs text-neutral-500">
-          {lastSyncs.length ? `Oldest profile sync in this setup: ${when(lastSyncs[0])}` : 'Not synced yet'}
-        </span>
+        <button onClick={() => setShowList(!showList)} aria-expanded={showList} className={button.secondary}>
+          What to connect
+          <span className={`tabular-nums ${list.length ? 'text-amber-700' : 'text-emerald-700'}`}>{list.length}</span>
+          <ChevronDown className={`size-4 ${showList ? 'rotate-180' : ''}`} />
+        </button>
+        <Tip label={lastSyncs.length ? `Last synced ${when(lastSyncs[0])}` : 'Not synced yet'}>
+          <button onClick={runSync} disabled={isSyncing || !syncable.length} className={button.primary}>
+            <RefreshCcw className={`size-4 ${isSyncing ? 'animate-spin' : ''}`} />
+            {isSyncing ? `${sync.done + 1} of ${sync.total}` : 'Sync'}
+          </button>
+        </Tip>
       </div>
 
       {notice && (
-        <p role="alert" className="mt-3 rounded-lg border border-red-200 px-3 py-2 text-sm text-red-700">
+        <p role="alert" className="mt-3 text-sm text-red-700">
           {notice}
         </p>
       )}
-      {sync && <SyncPanel sync={sync} onClose={() => setSync(undefined)} />}
-
-      <div className="mt-5 grid gap-3 sm:grid-cols-3">
-        <Stat label="Links still missing" value={sum.missing} tone={sum.missing ? 'amber' : 'green'} detail={sum.missing ? 'Listed under "What to connect"' : 'Everything in this setup is connected'} />
-        <Stat
-          label="Ad accounts with one way in"
-          value={sum.accounts ? `${sum.thin} of ${sum.accounts}` : '0'}
-          tone={sum.thin ? 'amber' : 'green'}
-          detail="Safe means 2 Business Managers and 2 working profiles reach it"
-        />
-        <Stat label="In this setup" value={`${r.allProfiles.length} · ${r.allBms.length} · ${r.allAccounts.length}`} tone="neutral" detail="Profiles · Business Managers · ad accounts" />
-      </div>
-
-      <div className="mt-5 grid gap-3 lg:grid-cols-2">
-        <Needed kind="page" title="Pages every profile needs" items={r.pages} options={candidates(data.pages)} onAdd={(id) => add('pages', id)} onRemove={(id) => remove('pages', id)} />
-        <Needed kind="pixel" title="Pixels every ad account needs" items={r.pixels} options={candidates(data.pixels)} onAdd={(id) => add('pixels', id)} onRemove={(id) => remove('pixels', id)} />
-      </div>
-
-      <Row
-        kind="profile"
-        data={data}
-        items={r.profiles}
-        backups={r.backupProfiles}
-        places={PROFILE_SLOTS}
-        options={candidates(data.profiles)}
-        lines={(item) => profileLines(r, item)}
-        onAdd={(id, backup) => add(backup ? 'backupProfiles' : 'profiles', id)}
-        onRemove={(id, backup) => remove(backup ? 'backupProfiles' : 'profiles', id)}
-      />
-      <Row
-        kind="bm"
-        data={data}
-        items={r.bms}
-        backups={r.backupBms}
-        places={BM_SLOTS}
-        options={candidates(data.bms)}
-        lines={(item) => bmLines(r, item)}
-        onAdd={(id, backup) => add(backup ? 'backupBms' : 'bms', id)}
-        onRemove={(id, backup) => remove(backup ? 'backupBms' : 'bms', id)}
-      />
-      <Row
-        kind="adAccount"
-        data={data}
-        items={r.adAccounts}
-        backups={r.backupAdAccounts}
-        options={candidates(data.adAccounts)}
-        lines={(item) => accountLines(r, item)}
-        extra={(item) => {
-          const ways = waysIn(r, item)
-          if (ways.safe) return <p className="mt-1.5 text-xs text-emerald-700">Backed up: {ways.bms} BMs, {ways.profiles} profiles</p>
-          return (
-            <p className="mt-1.5 text-xs font-medium text-amber-700">
-              {ways.bms === 0 ? 'No way in from this setup' : `Not backed up: ${ways.bms} BM${ways.bms === 1 ? '' : 's'}, ${ways.profiles} profile${ways.profiles === 1 ? '' : 's'}`}
-            </p>
-          )
-        }}
-        onAdd={(id, backup) => add(backup ? 'backupAdAccounts' : 'adAccounts', id)}
-        onRemove={(id, backup) => remove(backup ? 'backupAdAccounts' : 'adAccounts', id)}
-      />
-
-      <h2 className="mt-10 text-lg font-semibold tracking-tight">What to connect</h2>
-      {list.length === 0 ? (
-        <p className="mt-2 text-sm text-neutral-600">{used.size ? 'Nothing. Every profile, Business Manager, ad account, page and pixel in this setup is connected.' : 'Add profiles, Business Managers and ad accounts above to see what is missing.'}</p>
-      ) : (
-        <>
-          <p className="mt-1 text-sm text-neutral-600">Most useful first: a share that gives an ad account its second way in comes before the rest.</p>
-          <ol className="mt-3 divide-y divide-neutral-200 rounded-lg border border-neutral-200 bg-white">
-            {(showAllTodos ? list : list.slice(0, 10)).map((todo, index) => (
-              <li key={todo.key} className="flex gap-3 px-4 py-2.5 text-sm">
-                <span className="w-6 shrink-0 text-right text-neutral-400 tabular-nums">{index + 1}</span>
-                <span className="min-w-0">
-                  <span className="font-medium">{todo.text}</span>
-                  <span className="block text-xs text-neutral-500">{todo.how}</span>
-                </span>
-              </li>
-            ))}
-          </ol>
-          {list.length > 10 && (
-            <button onClick={() => setShowAllTodos(!showAllTodos)} className={`${button.secondary} mt-3`}>
-              {showAllTodos ? 'Show the first 10' : `Show all ${list.length}`}
-            </button>
-          )}
-        </>
+      {sync && !isSyncing && (
+        <p role="status" className={`mt-3 flex items-center gap-2 text-sm ${sync.failed.length ? 'text-amber-700' : 'text-emerald-700'}`}>
+          {sync.failed.length ? `Synced ${sync.total - sync.failed.length} of ${sync.total}. ${sync.failed.join(' · ')}` : `Synced ${sync.total} of ${sync.total}`}
+          <button onClick={() => setSync(undefined)} aria-label="Close" className="inline-flex size-5 items-center justify-center rounded text-neutral-500 hover:bg-neutral-100">
+            <X className="size-3.5" />
+          </button>
+        </p>
       )}
 
+      <div className="mt-4 divide-y divide-neutral-100">
+        <Row
+          kind="profile"
+          r={r}
+          items={r.profiles}
+          backups={r.backupProfiles}
+          places={PROFILE_SLOTS}
+          options={candidates(data.profiles)}
+          picked={picked}
+          onPick={toggle}
+          onAdd={(id, backup) => add(backup ? 'backupProfiles' : 'profiles', id)}
+        />
+        <Row kind="bm" r={r} items={r.bms} backups={r.backupBms} places={BM_SLOTS} options={candidates(data.bms)} picked={picked} onPick={toggle} onAdd={(id, backup) => add(backup ? 'backupBms' : 'bms', id)} />
+        <Row
+          kind="adAccount"
+          r={r}
+          items={r.adAccounts}
+          backups={r.backupAdAccounts}
+          options={candidates(data.adAccounts)}
+          picked={picked}
+          onPick={toggle}
+          onAdd={(id, backup) => add(backup ? 'backupAdAccounts' : 'adAccounts', id)}
+        />
+      </div>
+
+      {pickedItem && pickedKey && (
+        <Needs
+          r={r}
+          item={pickedItem}
+          onRemove={() => {
+            remove(pickedKey, pickedItem.id)
+            setPicked('')
+          }}
+        />
+      )}
+
+      {showList && <ToConnect r={r} />}
+    </div>
+  )
+}
+
+// The ring: how much of what this asset should reach is connected. Full and green when all of it is.
+function Ring({ have, need }: { have: number; need: number }) {
+  const share = need ? have / need : 1
+  const round = 2 * Math.PI * 8
+  return (
+    <svg viewBox="0 0 22 22" className="size-[22px] shrink-0 -rotate-90" role="img" aria-label={need ? `${have} of ${need} connected` : 'Nothing to connect yet'}>
+      <title>{need ? `${have} of ${need} connected` : 'Nothing to connect yet'}</title>
+      <circle cx="11" cy="11" r="8" fill="none" strokeWidth="4" className="stroke-neutral-200" />
+      {need > 0 && <circle cx="11" cy="11" r="8" fill="none" strokeWidth="4" strokeLinecap="round" strokeDasharray={`${round * share} ${round}`} className={share === 1 ? 'stroke-emerald-600' : 'stroke-amber-500'} />}
+    </svg>
+  )
+}
+
+// a quiet red or amber dot when the asset itself has a problem (banned, disabled, no token)
+function trouble(item: Item): { tone: Tone; label: string } | undefined {
+  const tone = item.status ? statusTone(item.status) : 'neutral'
+  if (tone === 'red' || tone === 'amber') return { tone, label: item.status }
+  if (item.kind === 'profile') {
+    const token = tokenState(item.record)
+    if (token.tone !== 'green') return { tone: token.tone === 'red' ? 'red' : 'amber', label: token.label }
+  }
+  if (item.kind === 'bm' && !item.record.fields.hasToken) return { tone: 'amber', label: 'No system user token' }
+  return undefined
+}
+
+function Tile({ r, item, picked, onPick }: { r: Resolved; item: Item; picked: boolean; onPick: () => void }) {
+  const Icon = KINDS[item.kind].icon
+  const links = linksOf(r, item)
+  const bad = trouble(item)
+  return (
+    <button
+      onClick={onPick}
+      aria-pressed={picked}
+      className={`flex items-center gap-2 rounded-xl border-[1.5px] bg-white py-2 pr-2.5 pl-3 text-left text-sm focus-visible:outline-2 focus-visible:outline-blue-700 ${
+        picked ? 'border-blue-700 ring-2 ring-blue-700/20' : 'border-neutral-200 hover:border-neutral-400'
+      }`}
+    >
+      <Icon className="size-4 shrink-0 text-neutral-500" />
+      <span className="max-w-44 truncate font-medium" title={item.name}>
+        {item.name}
+      </span>
+      {bad && (
+        <Tip label={bad.label}>
+          <span className={`size-2 shrink-0 rounded-full ${bad.tone === 'red' ? 'bg-red-500' : 'bg-amber-500'}`} />
+        </Tip>
+      )}
+      <Ring have={links.filter((link) => link.ok).length} need={links.length} />
+    </button>
+  )
+}
+
+interface RowProps {
+  kind: Kind
+  r: Resolved
+  items: Item[]
+  backups: Item[]
+  // how many places the row has; none = as many as they like
+  places?: number
+  options: Option[]
+  picked: string
+  onPick: (item: Item) => void
+  onAdd: (id: string, backup: boolean) => void
+}
+
+function Row({ kind, r, items, backups, places, options, picked, onPick, onAdd }: RowProps) {
+  const full = places !== undefined && items.length >= places
+  const noun = KINDS[kind].plural.toLowerCase()
+  return (
+    <section aria-label={KINDS[kind].plural} className="grid gap-3 py-4 lg:grid-cols-[6.5rem_minmax(0,1fr)_15rem]">
+      <h2 className={ROW_LABEL}>
+        {kind === 'bm' ? 'BMs' : KINDS[kind].plural}
+        {places !== undefined && <span className="ml-1 font-medium text-neutral-400">{items.length}/{places}</span>}
+      </h2>
+      <div className="flex flex-wrap items-center gap-2">
+        {items.map((item) => (
+          <Tile key={item.id} r={r} item={item} picked={picked === item.key} onPick={() => onPick(item)} />
+        ))}
+        {!full && <Combobox value="" options={options} placeholder="Add" noun={noun} onValueChange={(id) => id && onAdd(id, false)} className="w-28" />}
+      </div>
+      <div className="lg:border-l lg:border-dashed lg:border-neutral-300 lg:pl-3">
+        <p className="mb-1.5 text-[11px] text-neutral-500">Backups</p>
+        <div className="flex flex-wrap items-center gap-2">
+          {backups.map((item) => (
+            <Tile key={item.id} r={r} item={item} picked={picked === item.key} onPick={() => onPick(item)} />
+          ))}
+          <Combobox value="" options={options} placeholder="Add" noun={noun} onValueChange={(id) => id && onAdd(id, true)} className="w-28" />
+        </div>
+      </div>
+    </section>
+  )
+}
+
+// The pages or pixels the whole setup is checked against: one chip, opened to change them
+function Needed({ kind, items, options, onAdd, onRemove }: { kind: Kind; items: Item[]; options: Option[]; onAdd: (id: string) => void; onRemove: (id: string) => void }) {
+  const Icon = KINDS[kind].icon
+  const plural = KINDS[kind].plural
+  return (
+    <Popover.Root>
+      <Popover.Trigger className="inline-flex max-w-72 items-center gap-1.5 rounded-full border border-neutral-300 px-3 py-1 text-xs text-neutral-600 hover:border-neutral-400 focus-visible:outline-2 focus-visible:outline-blue-700">
+        <Icon className="size-3.5 shrink-0" />
+        <span className="truncate">{items.length ? items.map((item) => item.name).join(' · ') : `${plural} needed`}</span>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content align="start" sideOffset={6} className="z-50 w-72 rounded-lg border border-neutral-200 bg-white p-3 shadow-lg">
+          <p className="text-xs font-semibold text-neutral-700">{kind === 'page' ? 'Pages every profile needs' : 'Pixels every ad account needs'}</p>
+          <ul className="mt-2 space-y-1">
+            {items.map((item) => (
+              <li key={item.id} className="flex items-center gap-2 text-sm">
+                <span className="min-w-0 flex-1 truncate" title={item.name}>
+                  {item.name}
+                </span>
+                <button onClick={() => onRemove(item.id)} aria-label={`Remove ${item.name}`} className="inline-flex size-6 items-center justify-center rounded text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900">
+                  <X className="size-3.5" />
+                </button>
+              </li>
+            ))}
+          </ul>
+          <Combobox value="" options={options} placeholder="Add" noun={plural.toLowerCase()} onValueChange={(id) => id && onAdd(id)} className="mt-2 w-full" />
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  )
+}
+
+// What the tapped asset still needs, in one line
+function Needs({ r, item, onRemove }: { r: Resolved; item: Item; onRemove: () => void }) {
+  const links = linksOf(r, item)
+  const missing = links.filter((link) => !link.ok)
+  const employee = links.filter((link) => link.employee)
+  const ways = item.kind === 'adAccount' ? waysIn(r, item) : undefined
+  return (
+    <div className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1 rounded-xl border border-neutral-200 px-3.5 py-2.5 text-sm">
+      <span className="font-semibold">{item.name}</span>
+      {missing.length ? (
+        <>
+          <span className="text-amber-700">needs</span>
+          <span>{missing.map((link) => link.target.name).join(' · ')}</span>
+        </>
+      ) : (
+        <span className="text-emerald-700">{links.length ? 'connected to everything' : 'nothing to connect yet'}</span>
+      )}
+      {employee.length > 0 && <span className="text-amber-700">· employee in {employee.map((link) => link.target.name).join(', ')}</span>}
+      {ways && !ways.safe && <span className="text-amber-700">· not backed up</span>}
+      <span className="flex-1" />
+      <button onClick={onRemove} className="text-xs text-neutral-500 underline-offset-2 hover:text-neutral-900 hover:underline">
+        Remove from setup
+      </button>
+    </div>
+  )
+}
+
+// Behind the "What to connect" button: the list, most useful first, and the two grids
+function ToConnect({ r }: { r: Resolved }) {
+  const list = todos(r)
+  const [all, setAll] = useState(false)
+  if (!list.length) return <p className="mt-6 text-sm text-emerald-700">Everything in this setup is connected.</p>
+  return (
+    <div className="mt-6">
+      <ol className="divide-y divide-neutral-100 rounded-xl border border-neutral-200">
+        {(all ? list : list.slice(0, 8)).map((todo, index) => (
+          <li key={todo.key} className="flex gap-3 px-4 py-2 text-sm" title={todo.how}>
+            <span className="w-5 shrink-0 text-right text-neutral-400 tabular-nums">{index + 1}</span>
+            {todo.text}
+          </li>
+        ))}
+      </ol>
+      {list.length > 8 && (
+        <button onClick={() => setAll(!all)} className={`${button.secondary} mt-2`}>
+          {all ? 'Show fewer' : `Show all ${list.length}`}
+        </button>
+      )}
       {r.allAccounts.length > 0 && (r.allBms.length > 0 || r.pixels.length > 0) && (
         <Grid
           title="Ad accounts"
           rows={r.allAccounts}
           groups={[
-            { kind: 'bm', columns: r.allBms, cell: (account, bm) => (bmHasAccount(bm, account) ? { ok: true } : { ok: false }) },
-            { kind: 'pixel', columns: r.pixels, cell: (account, pixel) => (accountHasPixel(account, pixel) ? { ok: true } : { ok: false }) },
+            { kind: 'bm', columns: r.allBms, cell: (account, bm) => ({ ok: bmHasAccount(bm, account) }) },
+            { kind: 'pixel', columns: r.pixels, cell: (account, pixel) => ({ ok: accountHasPixel(account, pixel) }) },
           ]}
         />
       )}
@@ -383,172 +499,13 @@ export function PrimarySetup() {
               cell: (profile, bm) => {
                 if (!inBm(profile, bm)) return { ok: false }
                 const role = roleIn(profile, bm)
-                return role === 'admin' ? { ok: true, label: 'Admin' } : role === 'employee' ? { ok: true, label: 'Employee', tone: 'amber' as Tone } : { ok: true, label: 'In' }
+                return role === 'admin' ? { ok: true, label: 'Admin' } : role === 'employee' ? { ok: true, label: 'Employee', tone: 'amber' as Tone } : { ok: true }
               },
             },
-            { kind: 'page', columns: r.pages, cell: (profile, page) => (profileHasPage(profile, page) ? { ok: true } : { ok: false }) },
+            { kind: 'page', columns: r.pages, cell: (profile, page) => ({ ok: profileHasPage(profile, page) }) },
           ]}
-          note={'"In" means connected, role not read yet: press Sync this setup. "Employee" works today and is still to be made an admin.'}
         />
       )}
-      <p className="mt-6 text-xs text-neutral-500">
-        Everything here is read from the dashboard's own records, the same ones Infrastructure shows. {loading ? 'Refreshing…' : ''}
-      </p>
-    </>
-  )
-}
-
-function Stat({ label, value, tone, detail }: { label: string; value: ReactNode; tone: Tone; detail: string }) {
-  return (
-    <div className="rounded-lg border border-neutral-200 bg-white px-4 py-3">
-      <p className="text-xs font-medium text-neutral-600">{label}</p>
-      <p className={`mt-0.5 text-2xl font-semibold tabular-nums ${tone === 'neutral' ? 'text-neutral-900' : TEXT[tone]}`}>{value}</p>
-      <p className="mt-0.5 text-xs text-neutral-500">{detail}</p>
-    </div>
-  )
-}
-
-interface Option {
-  value: string
-  label: string
-  detail?: string
-  badge?: string
-}
-
-// The pages or pixels the whole setup is checked against
-function Needed({ kind, title, items, options, onAdd, onRemove }: { kind: Kind; title: string; items: Item[]; options: Option[]; onAdd: (id: string) => void; onRemove: (id: string) => void }) {
-  const Icon = KINDS[kind].icon
-  return (
-    <div className="rounded-lg border border-neutral-200 bg-white px-4 py-3">
-      <p className="flex items-center gap-1.5 text-sm font-medium">
-        <Icon className="size-4 text-neutral-500" />
-        {title}
-      </p>
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        {items.map((item) => (
-          <span key={item.id} className="inline-flex items-center gap-1 rounded-md py-0.5 pr-1 pl-2 text-sm ring-1 ring-neutral-300 ring-inset">
-            <span className="max-w-48 truncate" title={`${item.name} · ${item.fbId}`}>
-              {item.name}
-            </span>
-            {item.status && <Badge tone={statusTone(item.status)}>{item.status}</Badge>}
-            <button onClick={() => onRemove(item.id)} aria-label={`Remove ${item.name}`} className="inline-flex size-6 items-center justify-center rounded text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900">
-              <X className="size-3.5" />
-            </button>
-          </span>
-        ))}
-        <Combobox value="" options={options} placeholder={`Add a ${KINDS[kind].label.toLowerCase()}`} noun={KINDS[kind].plural.toLowerCase()} onValueChange={onAdd} className="w-52" />
-      </div>
-    </div>
-  )
-}
-
-interface RowProps {
-  kind: Kind
-  data: Data
-  items: Item[]
-  backups: Item[]
-  // how many places the row shows; none = as many as they like
-  places?: number
-  options: Option[]
-  lines: (item: Item) => Line[]
-  extra?: (item: Item) => ReactNode
-  onAdd: (id: string, backup: boolean) => void
-  onRemove: (id: string, backup: boolean) => void
-}
-
-// One kind of asset: its places on the left, its backups on the right
-function Row({ kind, data, items, backups, places, options, lines, extra, onAdd, onRemove }: RowProps) {
-  const meta = KINDS[kind]
-  const open = places === undefined ? 0 : Math.max(0, places - items.length - 1)
-  const full = places !== undefined && items.length >= places
-  return (
-    <section aria-label={meta.plural} className="mt-5 rounded-lg border border-neutral-200 bg-white">
-      <div className="grid lg:grid-cols-[minmax(0,1fr)_17rem]">
-        <div className="min-w-0 p-4">
-          <h2 className="flex items-center gap-2 text-sm font-semibold">
-            <meta.icon className="size-4 text-neutral-500" />
-            {meta.plural}
-            <span className="font-normal text-neutral-500">{places === undefined ? `${items.length}` : `${items.length} of ${places}`}</span>
-          </h2>
-          <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(13rem,1fr))] gap-3">
-            {items.map((item) => (
-              <Card key={item.id} data={data} item={item} lines={lines(item)} extra={extra?.(item)} onRemove={() => onRemove(item.id, false)} />
-            ))}
-            {!full && <Picker kind={kind} options={options} onPick={(id) => onAdd(id, false)} />}
-            {Array.from({ length: open }, (_, index) => (
-              <div key={index} className="flex min-h-24 items-center justify-center rounded-lg border border-dashed border-neutral-200 text-xs text-neutral-400">
-                Empty
-              </div>
-            ))}
-          </div>
-        </div>
-        <div className="min-w-0 border-t border-neutral-200 p-4 lg:border-t-0 lg:border-l">
-          <h3 className="text-sm font-semibold text-neutral-700">Backups</h3>
-          <div className="mt-3 grid grid-cols-1 gap-3">
-            {backups.map((item) => (
-              <Card key={item.id} data={data} item={item} lines={lines(item)} extra={extra?.(item)} onRemove={() => onRemove(item.id, true)} />
-            ))}
-            <Picker kind={kind} options={options} onPick={(id) => onAdd(id, true)} backup />
-          </div>
-        </div>
-      </div>
-    </section>
-  )
-}
-
-function Picker({ kind, options, onPick, backup }: { kind: Kind; options: Option[]; onPick: (id: string) => void; backup?: boolean }) {
-  const label = KINDS[kind].label.toLowerCase()
-  const article = /^[aeiou]/.test(label) ? 'an' : 'a'
-  return (
-    <div className="flex min-h-24 min-w-0 items-center rounded-lg border border-dashed border-neutral-300 p-3">
-      <Combobox value="" options={options} placeholder={backup ? `Add a backup ${label}` : `Pick ${article} ${label}`} noun={KINDS[kind].plural.toLowerCase()} onValueChange={(id) => id && onPick(id)} className="w-full" />
-    </div>
-  )
-}
-
-function Card({ data, item, lines, extra, onRemove }: { data: Data; item: Item; lines: Line[]; extra?: ReactNode; onRemove: () => void }) {
-  const Icon = KINDS[item.kind].icon
-  const token = item.kind === 'profile' ? tokenState(item.record) : undefined
-  return (
-    <div className="min-w-0 rounded-lg border border-neutral-200 p-3">
-      <div className="flex items-start gap-2">
-        <Icon className="mt-0.5 size-4 shrink-0 text-neutral-500" />
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium" title={item.name}>
-            {item.name}
-          </p>
-          <p className="truncate text-xs text-neutral-500 tabular-nums">{item.fbId || 'No Facebook id'}</p>
-        </div>
-        <button onClick={onRemove} aria-label={`Remove ${item.name} from this setup`} className="inline-flex size-6 shrink-0 items-center justify-center rounded text-neutral-400 hover:bg-neutral-100 hover:text-neutral-900">
-          <X className="size-3.5" />
-        </button>
-      </div>
-      <div className="mt-2 flex flex-wrap gap-1">
-        {data.masterProfileId === item.id && item.kind === 'profile' && <Badge tone="blue">Master</Badge>}
-        {item.status && <Badge tone={statusTone(item.status)}>{item.status}</Badge>}
-        {token && token.tone !== 'green' && <Badge tone={token.tone}>{token.label}</Badge>}
-        {item.kind === 'bm' && !item.record.fields.hasToken && <Badge tone="amber">No system user token</Badge>}
-      </div>
-      <ul className="mt-2 space-y-1.5">
-        {lines.map((line) => (
-          <li key={line.label} className="text-xs">
-            <span className="flex items-baseline justify-between gap-2">
-              <span className="text-neutral-600">{line.label}</span>
-              <span className={`font-semibold tabular-nums ${TEXT[line.tone]}`}>
-                {line.have}/{line.need}
-                {line.note && <span className="font-medium"> · {line.note}</span>}
-              </span>
-            </span>
-            {line.missing.length > 0 && (
-              <span className="block truncate text-amber-700" title={line.missing.join(', ')}>
-                Needs {line.missing.length > 2 ? `${line.missing.length}: ` : ''}
-                {line.missing.join(', ')}
-              </span>
-            )}
-          </li>
-        ))}
-      </ul>
-      {extra}
     </div>
   )
 }
@@ -564,93 +521,58 @@ interface GridGroup {
   cell: (row: Item, column: Item) => Cell
 }
 
-// The whole picture as a table: one row per ad account or profile, one column per thing it should reach
-function Grid({ title, rows, groups, note }: { title: string; rows: Item[]; groups: GridGroup[]; note?: string }) {
+function Grid({ title, rows, groups }: { title: string; rows: Item[]; groups: GridGroup[] }) {
   const shown = groups.filter((group) => group.columns.length)
   return (
-    <div className="mt-8">
-      <h3 className="text-sm font-semibold">{title}</h3>
-      <div className="mt-2 overflow-x-auto rounded-lg border border-neutral-200 bg-white">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="border-b border-neutral-200 text-left text-xs text-neutral-600">
-              <th scope="col" className="px-3 py-2 font-medium">
-                {title}
+    <div className="mt-6 overflow-x-auto rounded-xl border border-neutral-200">
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b border-neutral-200 text-left text-xs text-neutral-600">
+            <th scope="col" className="px-3 py-2 font-semibold">
+              {title}
+            </th>
+            {shown.flatMap((group) =>
+              group.columns.map((column) => {
+                const Icon = KINDS[group.kind].icon
+                return (
+                  <th key={column.key} scope="col" className="px-3 py-2 font-medium whitespace-nowrap">
+                    <span className="inline-flex items-center gap-1">
+                      <Icon className="size-3.5 text-neutral-400" />
+                      {column.name}
+                    </span>
+                  </th>
+                )
+              }),
+            )}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-neutral-100">
+          {rows.map((row) => (
+            <tr key={row.key}>
+              <th scope="row" className="px-3 py-2 text-left font-medium whitespace-nowrap">
+                {row.name}
               </th>
               {shown.flatMap((group) =>
                 group.columns.map((column) => {
-                  const Icon = KINDS[group.kind].icon
+                  const cell = group.cell(row, column)
                   return (
-                    <th key={column.key} scope="col" className="px-3 py-2 font-medium whitespace-nowrap">
-                      <span className="inline-flex items-center gap-1" title={`${KINDS[group.kind].label} · ${column.fbId}`}>
-                        <Icon className="size-3.5 text-neutral-400" />
-                        {column.name}
-                      </span>
-                    </th>
+                    <td key={column.key} className="px-3 py-2 whitespace-nowrap">
+                      {cell.ok ? (
+                        <span className={`inline-flex items-center gap-1 ${TEXT[cell.tone ?? 'green']}`}>
+                          <Check className="size-4" />
+                          {cell.label}
+                        </span>
+                      ) : (
+                        <span className="text-amber-600">–</span>
+                      )}
+                    </td>
                   )
                 }),
               )}
             </tr>
-          </thead>
-          <tbody className="divide-y divide-neutral-100">
-            {rows.map((row) => (
-              <tr key={row.key}>
-                <th scope="row" className="px-3 py-2 text-left font-medium whitespace-nowrap">
-                  {row.name}
-                </th>
-                {shown.flatMap((group) =>
-                  group.columns.map((column) => {
-                    const cell = group.cell(row, column)
-                    return (
-                      <td key={column.key} className="px-3 py-2 whitespace-nowrap">
-                        {cell.ok ? (
-                          <span className={`inline-flex items-center gap-1 ${TEXT[cell.tone ?? 'green']}`}>
-                            <Check className="size-4" />
-                            {cell.label}
-                          </span>
-                        ) : (
-                          <span className="font-medium text-amber-700">Missing</span>
-                        )}
-                      </td>
-                    )
-                  }),
-                )}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {note && <p className="mt-1.5 text-xs text-neutral-500">{note}</p>}
-    </div>
-  )
-}
-
-function SyncPanel({ sync, onClose }: { sync: SyncState; onClose: () => void }) {
-  const done = sync.current === undefined
-  const failed = sync.results.filter((result) => !result.ok)
-  return (
-    <div role="status" className="mt-3 rounded-lg border border-neutral-200 bg-white px-4 py-3 text-sm">
-      <div className="flex items-start justify-between gap-3">
-        <p className="font-medium">
-          {done
-            ? `Synced ${sync.results.length - failed.length} of ${sync.total} profiles. Infrastructure shows the same result.`
-            : `Syncing ${sync.current} (${sync.results.length + 1} of ${sync.total}). Keep this tab open.`}
-        </p>
-        {done && (
-          <button onClick={onClose} aria-label="Close" className="inline-flex size-6 items-center justify-center rounded text-neutral-500 hover:bg-neutral-100">
-            <X className="size-3.5" />
-          </button>
-        )}
-      </div>
-      {sync.results.length > 0 && (
-        <ul className="mt-2 space-y-1 text-xs">
-          {sync.results.map((result) => (
-            <li key={result.name} className={result.ok ? 'text-neutral-600' : 'text-red-700'}>
-              <span className="font-medium">{result.name}:</span> {result.detail}
-            </li>
           ))}
-        </ul>
-      )}
+        </tbody>
+      </table>
     </div>
   )
 }
