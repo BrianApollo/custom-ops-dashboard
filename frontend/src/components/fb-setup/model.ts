@@ -14,15 +14,13 @@ export interface Slots {
   // what every profile must reach, and what every ad account must have
   pages: string[]
   pixels: string[]
-  // shares that have been sent and not accepted yet: one `pairKey` per pair of record ids
-  waiting: string[]
 }
 
-// the lists that hold assets (everything but `waiting`)
-export type SlotKey = Exclude<keyof Slots, 'waiting'>
+export type SlotKey = keyof Slots
 
-export const EMPTY: Slots = { profiles: [], backupProfiles: [], bms: [], backupBms: [], adAccounts: [], backupAdAccounts: [], pages: [], pixels: [], waiting: [] }
-export const SLOT_KEYS = (Object.keys(EMPTY) as (keyof Slots)[]).filter((key): key is SlotKey => key !== 'waiting')
+export const EMPTY: Slots = { profiles: [], backupProfiles: [], bms: [], backupBms: [], adAccounts: [], backupAdAccounts: [], pages: [], pixels: [] }
+// (a setup saved before 2026-12-24 may still carry a `waiting` list of shares marked as sent: it is ignored)
+export const SLOT_KEYS = Object.keys(EMPTY) as SlotKey[]
 
 // where each kind sits in a setup: its row and that row's backups
 export const ROWS = {
@@ -31,9 +29,6 @@ export const ROWS = {
   adAccount: { main: 'adAccounts', backup: 'backupAdAccounts' },
 } as const
 export type RowKind = keyof typeof ROWS
-
-// one name for a pair of records, whichever way round it is asked
-export const pairKey = (a: string, b: string) => [a, b].sort().join('|')
 
 // Slots (Jay, 2026-12-24): `need` is what a setup should have; up to `nice` is the best case and shown as
 // lighter slots; more than that is always allowed. Backups have no slots.
@@ -112,7 +107,6 @@ export interface Resolved {
   allProfiles: Item[]
   allBms: Item[]
   allAccounts: Item[]
-  waiting: Set<string>
 }
 
 // ids that no longer exist are dropped quietly
@@ -133,7 +127,6 @@ export function resolve(data: Data, slots: Slots): Resolved {
     allProfiles: [...r.profiles, ...r.backupProfiles],
     allBms: [...r.bms, ...r.backupBms],
     allAccounts: [...r.adAccounts, ...r.backupAdAccounts],
-    waiting: new Set(slots.waiting),
   }
 }
 
@@ -146,12 +139,10 @@ export interface Link {
   ok: boolean
   // connected, but only as an employee of that business
   employee?: boolean
-  // not connected yet, but the share has been sent
-  waiting?: boolean
 }
 
 export function linksOf(r: Resolved, item: Item): Link[] {
-  const link = (target: Item, ok: boolean, employee = false): Link => ({ target, ok, employee, waiting: !ok && r.waiting.has(pairKey(item.id, target.id)) })
+  const link = (target: Item, ok: boolean, employee = false): Link => ({ target, ok, employee })
   const up = (items: Item[]) => items.filter((other) => !isDown(other))
   if (item.kind === 'profile') {
     return [...up(r.bms).map((bm) => link(bm, inBm(item, bm), inBm(item, bm) && roleIn(item, bm) === 'employee')), ...r.pages.map((page) => link(page, profileHasPage(item, page)))]
@@ -169,7 +160,6 @@ export function linksOf(r: Resolved, item: Item): Link[] {
 export interface Level {
   have: number
   need: number
-  waiting: number
 }
 export function levels(r: Resolved): [Level, Level, Level] {
   const profiles = r.profiles.filter((item) => !isDown(item))
@@ -177,9 +167,9 @@ export function levels(r: Resolved): [Level, Level, Level] {
   const reach = profiles.flatMap((profile) => accounts.map((account) => reaches(profile, account)))
   const sum = (items: Item[]): Level => {
     const links = items.flatMap((item) => linksOf(r, item))
-    return { have: links.filter((link) => link.ok).length, need: links.length, waiting: links.filter((link) => link.waiting).length }
+    return { have: links.filter((link) => link.ok).length, need: links.length }
   }
-  return [{ have: reach.filter(Boolean).length, need: reach.length, waiting: 0 }, sum(profiles), sum(accounts)]
+  return [{ have: reach.filter(Boolean).length, need: reach.length }, sum(profiles), sum(accounts)]
 }
 
 // The whole setup as one ring: every connection it needs, plus one for each needed slot still empty.
@@ -224,9 +214,6 @@ export interface Todo {
   text: string
   how: string
   weight: number
-  // the two records a missing link is between, and whether its share has been sent
-  pair?: string
-  waiting?: boolean
   // which level's table it belongs to: 2 = profiles into businesses, 3 = ad accounts into businesses
   level: 2 | 3
   // one side is a backup: worth doing, but after everything for the main rows
@@ -240,12 +227,11 @@ export function todos(r: Resolved): Todo[] {
   const bms = r.allBms.filter((item) => !isDown(item))
   const accounts = r.allAccounts.filter((item) => !isDown(item))
   const main = new Set([...r.profiles, ...r.bms, ...r.adAccounts].map((item) => item.id))
-  const missing = (a: Item, b: Item, todo: Omit<Todo, 'pair' | 'waiting' | 'spare'>) => {
+  const missing = (a: Item, b: Item, todo: Omit<Todo, 'spare'>) => {
     // pages and pixels are not in a row, so only the asset's side decides; two backups owe each other nothing
     const spares = [a, b].filter((item) => item.kind in ROWS && !main.has(item.id)).length
     if (spares === 2) return
-    const pair = pairKey(a.id, b.id)
-    list.push({ ...todo, pair, waiting: r.waiting.has(pair), spare: spares === 1 })
+    list.push({ ...todo, spare: spares === 1 })
   }
   for (const account of accounts) {
     const ways = waysIn(r, account)
@@ -303,7 +289,6 @@ export function todos(r: Resolved): Todo[] {
       })
     }
   }
-  // the main rows first, then what is for a backup; what has been sent already goes to the end
-  const rank = (todo: Todo) => (todo.waiting ? 2 : todo.spare ? 1 : 0)
-  return list.sort((a, b) => rank(a) - rank(b) || b.weight - a.weight || a.text.localeCompare(b.text))
+  // the main rows first, then what is for a backup
+  return list.sort((a, b) => Number(a.spare ?? false) - Number(b.spare ?? false) || b.weight - a.weight || a.text.localeCompare(b.text))
 }

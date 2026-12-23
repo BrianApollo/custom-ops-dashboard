@@ -1,4 +1,4 @@
-import { ArrowLeftRight, Check, ChevronDown, Clock, Plus, RefreshCcw, ShieldCheck, Trash2, X } from 'lucide-react'
+import { ArrowLeftRight, Check, ChevronDown, Plus, RefreshCcw, ShieldCheck, Trash2, X } from 'lucide-react'
 import { Popover } from 'radix-ui'
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useAuth } from '../auth'
@@ -11,7 +11,6 @@ import {
   isDown,
   levels,
   linksOf,
-  pairKey,
   parseSlots,
   profileHasPage,
   progress,
@@ -88,10 +87,6 @@ const LEVELS = [
   { name: 'Ad accounts', goal: 'Every ad account is in every BM' },
 ] as const
 
-interface Wire {
-  d: string
-  waiting: boolean
-}
 interface Option {
   value: string
   label: string
@@ -116,7 +111,7 @@ export function PrimarySetup() {
   const [level, setLevel] = useState<number>()
   const syncing = useRef(false)
   const board = useRef<HTMLDivElement>(null)
-  const [wires, setWires] = useState<Wire[]>([])
+  const [wires, setWires] = useState<string[]>([])
   const [cheer, setCheer] = useState(false)
   // a setup just created: opened once the list has it (until then the one on screen stays)
   const [wanted, setWanted] = useState('')
@@ -170,7 +165,7 @@ export function PrimarySetup() {
       const tile = (key: string) => box!.querySelector<HTMLElement>(`[data-key="${key}"]`)?.getBoundingClientRect()
       const a = tile(from!.key)
       if (!a) return setWires([])
-      const lines: Wire[] = []
+      const lines: string[] = []
       for (const link of linksOf(r!, from!)) {
         const b = link.ok ? undefined : tile(link.target.key)
         if (!b) continue
@@ -180,7 +175,7 @@ export function PrimarySetup() {
         const x2 = b.left + b.width / 2 - frame.left
         const y2 = (below ? b.top : b.bottom) - frame.top
         const mid = (y1 + y2) / 2
-        lines.push({ d: `M${x1},${y1} C${x1},${mid} ${x2},${mid} ${x2},${y2}`, waiting: !!link.waiting })
+        lines.push(`M${x1},${y1} C${x1},${mid} ${x2},${mid} ${x2},${y2}`)
       }
       setWires(lines)
     }
@@ -209,16 +204,6 @@ export function PrimarySetup() {
 
   const add = (key: SlotKey, id: string) => id && !slots[key].includes(id) && void save({ ...slots, [key]: [...slots[key], id] })
   const remove = (key: SlotKey, id: string) => void save({ ...slots, [key]: slots[key].filter((other) => other !== id) })
-
-  // A cross in the tables, tapped: the share has been sent, so it waits instead of nagging. Tapped again: not sent.
-  // Marks for links that have since connected, or left the setup, are dropped on the way.
-  function toggleWaiting(a: Item, b: Item) {
-    if (!r) return
-    const key = pairKey(a.id, b.id)
-    const open = new Set(todos(r).map((todo) => todo.pair))
-    const kept = slots.waiting.filter((other) => other !== key && open.has(other))
-    void save({ ...slots, waiting: slots.waiting.includes(key) ? kept : [...kept, key] })
-  }
 
   async function setTool(tool: Tool, profileId: string | undefined) {
     if (!data) return
@@ -365,7 +350,7 @@ export function PrimarySetup() {
   const marks = new Map<string, Mark>()
   if (pickedItem) {
     marks.set(pickedItem.key, 'picked')
-    for (const link of linksOf(r, pickedItem)) marks.set(link.target.key, link.ok ? 'yes' : link.waiting ? 'wait' : 'no')
+    for (const link of linksOf(r, pickedItem)) marks.set(link.target.key, link.ok ? 'yes' : 'no')
   }
   const markOf = (item: Item): Mark | undefined => (pickedItem ? (marks.get(item.key) ?? 'other') : undefined)
 
@@ -485,8 +470,8 @@ export function PrimarySetup() {
       {/* keyed by the setup the slots came from, so tiles start fresh on a switch and only cheer for real changes */}
       <div key={loadedId} ref={board} className="relative mt-4 divide-y divide-neutral-100">
         <svg aria-hidden className="pointer-events-none absolute inset-0 size-full">
-          {wires.map((wire) => (
-            <path key={wire.d} d={wire.d} fill="none" strokeWidth="2" strokeDasharray="5 5" strokeLinecap="round" className={wire.waiting ? 'stroke-blue-400' : 'stroke-amber-500'} />
+          {wires.map((d) => (
+            <path key={d} d={d} fill="none" strokeWidth="2" strokeDasharray="5 5" strokeLinecap="round" className="stroke-amber-500" />
           ))}
         </svg>
         <Row
@@ -525,22 +510,20 @@ export function PrimarySetup() {
         />
       )}
 
-      {level && <LevelTable r={r} n={level} level={steps[level - 1]} onWait={toggleWaiting} />}
+      {level && <LevelTable r={r} n={level} level={steps[level - 1]} />}
     </Roles.Provider>
   )
 }
 
 // The ring: how much of what this asset should reach is connected. Full and green when all of it is.
-// The part of it whose share has been sent and is waiting shows in blue after the connected part.
-function Ring({ have, need, waiting = 0, className = 'size-[22px]' }: { have: number; need: number; waiting?: number; className?: string }) {
+function Ring({ have, need, className = 'size-[22px]' }: { have: number; need: number; className?: string }) {
   const share = need ? have / need : 1
   const round = 2 * Math.PI * 8
-  const label = need ? `${have} of ${need} connected${waiting ? `, ${waiting} waiting` : ''}` : 'Nothing to connect yet'
+  const label = need ? `${have} of ${need} connected` : 'Nothing to connect yet'
   return (
     <svg viewBox="0 0 22 22" className={`${className} shrink-0 -rotate-90`} role="img" aria-label={label}>
       <title>{label}</title>
       <circle cx="11" cy="11" r="8" fill="none" strokeWidth="4" className="stroke-neutral-200" />
-      {waiting > 0 && <circle cx="11" cy="11" r="8" fill="none" strokeWidth="4" strokeLinecap="round" strokeDasharray={`${(round * (have + waiting)) / need} ${round}`} className="stroke-blue-300" />}
       {need > 0 && have > 0 && <circle cx="11" cy="11" r="8" fill="none" strokeWidth="4" strokeLinecap="round" strokeDasharray={`${round * share} ${round}`} className={share === 1 ? 'stroke-emerald-600' : 'stroke-amber-500'} />}
     </svg>
   )
@@ -588,11 +571,10 @@ function trouble(item: Item): { tone: Tone; label: string } | undefined {
 }
 
 // picked = the tapped tile; yes / no = connected to it or not; other = nothing to do with it
-type Mark = 'picked' | 'yes' | 'wait' | 'no' | 'other'
+type Mark = 'picked' | 'yes' | 'no' | 'other'
 const MARK: Record<Mark, string> = {
   picked: 'border-blue-700 ring-2 ring-blue-700/20',
   yes: 'border-emerald-600',
-  wait: 'border-dashed border-blue-400',
   no: 'border-dashed border-amber-500',
   other: 'border-neutral-200 opacity-50',
 }
@@ -650,7 +632,7 @@ function Tile({ r, item, mark, onPick }: { r: Resolved; item: Item; mark?: Mark;
           <span className={`size-2 shrink-0 rounded-full ${bad.tone === 'red' ? 'bg-red-500' : 'bg-amber-500'}`} />
         </Tip>
       )}
-      <Ring have={have} need={links.length} waiting={links.filter((link) => link.waiting).length} />
+      <Ring have={have} need={links.length} />
     </button>
   )
 }
@@ -778,8 +760,7 @@ function Needed({ kind, items, options, onAdd, onRemove }: { kind: Kind; items: 
 // What the tapped asset still needs, in one line
 function Needs({ r, data, item, onTool, onRemove }: { r: Resolved; data: Data; item: Item; onTool: (tool: Tool, profileId: string | undefined) => void; onRemove: () => void }) {
   const links = linksOf(r, item)
-  const missing = links.filter((link) => !link.ok && !link.waiting)
-  const waiting = links.filter((link) => link.waiting)
+  const missing = links.filter((link) => !link.ok)
   const employee = links.filter((link) => link.employee)
   const ways = item.kind === 'adAccount' ? waysIn(r, item) : undefined
   return (
@@ -791,13 +772,7 @@ function Needs({ r, data, item, onTool, onRemove }: { r: Resolved; data: Data; i
           <span>{missing.map((link) => link.target.name).join(' · ')}</span>
         </>
       ) : (
-        !waiting.length && <span className="text-emerald-700">{links.length ? 'connected to everything' : 'nothing to connect yet'}</span>
-      )}
-      {waiting.length > 0 && (
-        <>
-          <span className="text-blue-700">{missing.length ? '· waiting for' : 'waiting for'}</span>
-          <span>{waiting.map((link) => link.target.name).join(' · ')}</span>
-        </>
+        <span className="text-emerald-700">{links.length ? 'connected to everything' : 'nothing to connect yet'}</span>
       )}
       {employee.length > 0 && <span className="text-amber-700">· employee in {employee.map((link) => link.target.name).join(', ')}</span>}
       {ways && !ways.safe && <span className="text-amber-700">· not backed up</span>}
@@ -895,7 +870,7 @@ function LevelButton({ n, level, done, current, open, onOpen }: { n: number; lev
         </span>
       ) : (
         <span className="relative inline-flex">
-          <Ring have={level.have} need={level.need} waiting={level.waiting} className="size-6" />
+          <Ring have={level.have} need={level.need} className="size-6" />
           <span aria-hidden className="absolute inset-0 flex items-center justify-center text-[10px] font-bold text-neutral-700">
             {n}
           </span>
@@ -909,10 +884,9 @@ function LevelButton({ n, level, done, current, open, onOpen }: { n: number; lev
   )
 }
 
-// One level's table. Level 1 is reach by any route (plain crosses); levels 2 and 3 are the wiring, where a cross
-// can be marked as sent. Backups are listed after the main rows, lighter: they are not part of the count.
+// One level's table. Level 1 is reach by any route (plain crosses); levels 2 and 3 are the wiring. Backups are listed after the main rows, lighter: they are not part of the count.
 // The share plan for the level (what to do, most useful first) stays folded away until asked for.
-function LevelTable({ r, n, level, onWait }: { r: Resolved; n: number; level: Level; onWait: (a: Item, b: Item) => void }) {
+function LevelTable({ r, n, level }: { r: Resolved; n: number; level: Level }) {
   const [plan, setPlan] = useState(false)
   const list = todos(r).filter((todo) => todo.level === n)
   const spare = new Set([...r.backupProfiles, ...r.backupBms, ...r.backupAdAccounts].map((item) => item.id))
@@ -925,12 +899,6 @@ function LevelTable({ r, n, level, onWait }: { r: Resolved; n: number; level: Le
         <span className={`tabular-nums ${done ? 'text-emerald-700' : 'text-amber-700'}`}>
           {level.have}/{level.need}
         </span>
-        {level.waiting > 0 && (
-          <span className="inline-flex items-center gap-1 self-center text-xs font-medium text-blue-700">
-            <Clock className="size-3.5" />
-            {level.waiting} waiting
-          </span>
-        )}
       </h2>
       {n === 1 && (
         <Grid title="Ad accounts – Profiles" spare={spare} rows={r.allAccounts} groups={[{ kind: 'profile', columns: r.allProfiles, cell: (account, profile) => ({ ok: reaches(profile, account) }) }]} />
@@ -939,8 +907,6 @@ function LevelTable({ r, n, level, onWait }: { r: Resolved; n: number; level: Le
         <Grid
           title="Profiles – BMs"
           spare={spare}
-          waiting={r.waiting}
-          onWait={onWait}
           rows={r.allProfiles}
           groups={[
             {
@@ -960,8 +926,6 @@ function LevelTable({ r, n, level, onWait }: { r: Resolved; n: number; level: Le
         <Grid
           title="Ad accounts – BMs"
           spare={spare}
-          waiting={r.waiting}
-          onWait={onWait}
           rows={r.allAccounts}
           groups={[
             { kind: 'bm', columns: r.allBms, cell: (account, bm) => ({ ok: bmHasAccount(bm, account) }) },
@@ -978,16 +942,10 @@ function LevelTable({ r, n, level, onWait }: { r: Resolved; n: number; level: Le
           {plan && (
             <ol className="mt-2 divide-y divide-neutral-100 rounded-xl border border-neutral-200">
               {list.map((todo, index) => (
-                <li key={todo.key} className={`flex items-center gap-3 px-4 py-2 text-sm ${todo.waiting || todo.spare ? 'text-neutral-500' : ''}`} title={todo.how}>
+                <li key={todo.key} className={`flex items-center gap-3 px-4 py-2 text-sm ${todo.spare ? 'text-neutral-500' : ''}`} title={todo.how}>
                   <span className="w-5 shrink-0 text-right text-neutral-400 tabular-nums">{index + 1}</span>
                   {todo.text}
                   {todo.spare && <span className="text-xs text-neutral-400">backup</span>}
-                  {todo.waiting && (
-                    <span className="inline-flex items-center gap-1 text-xs font-medium text-blue-700">
-                      <Clock className="size-3.5" />
-                      Waiting
-                    </span>
-                  )}
                 </li>
               ))}
             </ol>
@@ -1009,9 +967,9 @@ interface GridGroup {
   cell: (row: Item, column: Item) => Cell
 }
 
-// A cross is a button: tap it once the share has been sent and it becomes a clock; tap the clock to undo.
-// A table without `onWait` (reach by any route) has plain crosses: there is no single share to send.
-function Grid({ title, rows, groups, spare, waiting, onWait }: { title: string; rows: Item[]; groups: GridGroup[]; spare?: Set<string>; waiting?: Set<string>; onWait?: (row: Item, column: Item) => void }) {
+// Ticks and crosses only: nothing in a table is a button, because the dashboard cannot send these shares
+// (Jay, 2026-12-24: "only things that work").
+function Grid({ title, rows, groups, spare }: { title: string; rows: Item[]; groups: GridGroup[]; spare?: Set<string> }) {
   const shown = groups.filter((group) => group.columns.length)
   // the first column of every group after the first carries the dividing line
   const columns = shown.flatMap((group, g) => group.columns.map((column, c) => ({ group, column, divide: g > 0 && c === 0 })))
@@ -1060,7 +1018,6 @@ function Grid({ title, rows, groups, spare, waiting, onWait }: { title: string; 
               </th>
               {columns.map(({ group, column, divide }) => {
                 const cell = group.cell(row, column)
-                const wait = !cell.ok && !!waiting?.has(pairKey(row.id, column.id))
                 return (
                   <td key={column.key} className={`px-4 py-2 whitespace-nowrap ${divide ? LINE : ''}`}>
                     {cell.ok ? (
@@ -1070,24 +1027,10 @@ function Grid({ title, rows, groups, spare, waiting, onWait }: { title: string; 
                         </span>
                         {cell.label}
                       </span>
-                    ) : !onWait ? (
-                      <span className="inline-flex size-7 items-center justify-center rounded-full bg-red-100 text-red-600">
-                        <X className="size-4" strokeWidth={3.5} aria-label="Cannot reach" />
-                      </span>
                     ) : (
-                      <Tip label={wait ? 'Sent. Tap if it was not' : 'Tap once the share is sent'}>
-                        <button
-                          onClick={() => onWait(row, column)}
-                          aria-pressed={wait}
-                          aria-label={`${row.name} – ${column.name}: ${wait ? 'waiting' : 'not connected'}`}
-                          className={`inline-flex items-center gap-1.5 rounded-full text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${wait ? 'text-blue-700' : 'text-red-600'}`}
-                        >
-                          <span className={`inline-flex size-7 items-center justify-center rounded-full ${wait ? 'bg-blue-100' : 'bg-red-100 hover:bg-red-200'}`}>
-                            {wait ? <Clock className="size-4" strokeWidth={3} /> : <X className="size-4" strokeWidth={3.5} />}
-                          </span>
-                          {wait && 'Waiting'}
-                        </button>
-                      </Tip>
+                      <span className="inline-flex size-7 items-center justify-center rounded-full bg-red-100 text-red-600">
+                        <X className="size-4" strokeWidth={3.5} aria-label="Not connected" />
+                      </span>
                     )}
                   </td>
                 )
