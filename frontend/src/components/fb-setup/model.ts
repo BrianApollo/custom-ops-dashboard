@@ -1,7 +1,7 @@
 // Primary Setup: all of this is plain arithmetic over what Infrastructure already loads
 // (useInfrastructure). Nothing here talks to Facebook or to the server.
 import { text } from '../../lib/api'
-import { isDeadProfile, type Data, type Item } from '../infrastructure/model'
+import { isDeadProfile, statusTone, type Data, type Item } from '../infrastructure/model'
 
 // record ids, as stored in fb_setups.slots
 export interface Slots {
@@ -14,11 +14,26 @@ export interface Slots {
   // what every profile must reach, and what every ad account must have
   pages: string[]
   pixels: string[]
+  // shares that have been sent and not accepted yet: one `pairKey` per pair of record ids
+  waiting: string[]
 }
 
-export type SlotKey = keyof Slots
+// the lists that hold assets (everything but `waiting`)
+export type SlotKey = Exclude<keyof Slots, 'waiting'>
 
-export const EMPTY: Slots = { profiles: [], backupProfiles: [], bms: [], backupBms: [], adAccounts: [], backupAdAccounts: [], pages: [], pixels: [] }
+export const EMPTY: Slots = { profiles: [], backupProfiles: [], bms: [], backupBms: [], adAccounts: [], backupAdAccounts: [], pages: [], pixels: [], waiting: [] }
+export const SLOT_KEYS = (Object.keys(EMPTY) as (keyof Slots)[]).filter((key): key is SlotKey => key !== 'waiting')
+
+// where each kind sits in a setup: its row and that row's backups
+export const ROWS = {
+  profile: { main: 'profiles', backup: 'backupProfiles' },
+  bm: { main: 'bms', backup: 'backupBms' },
+  adAccount: { main: 'adAccounts', backup: 'backupAdAccounts' },
+} as const
+export type RowKind = keyof typeof ROWS
+
+// one name for a pair of records, whichever way round it is asked
+export const pairKey = (a: string, b: string) => [a, b].sort().join('|')
 
 // Slots (Jay, 2026-12-24): `need` is what a setup should have; up to `nice` is the best case and shown as
 // lighter slots; more than that is always allowed. Backups have no slots.
@@ -29,14 +44,14 @@ export const SLOT_PLAN = {
 } as const
 
 export function parseSlots(raw: unknown): Slots {
-  let value: Partial<Record<SlotKey, unknown>> = {}
+  let value: Partial<Record<keyof Slots, unknown>> = {}
   try {
     value = typeof raw === 'string' && raw ? JSON.parse(raw) : {}
   } catch {
     // a broken value reads as an empty setup; the next save writes a good one
   }
-  const list = (key: SlotKey) => (Array.isArray(value?.[key]) ? (value[key] as unknown[]).filter((id): id is string => typeof id === 'string') : [])
-  return Object.fromEntries((Object.keys(EMPTY) as SlotKey[]).map((key) => [key, list(key)])) as unknown as Slots
+  const list = (key: keyof Slots) => (Array.isArray(value?.[key]) ? (value[key] as unknown[]).filter((id): id is string => typeof id === 'string') : [])
+  return Object.fromEntries((Object.keys(EMPTY) as (keyof Slots)[]).map((key) => [key, list(key)])) as unknown as Slots
 }
 
 // a link field is a list of record ids; an owner is a single one
@@ -63,6 +78,20 @@ export function roleIn(profile: Item, bm: Item): 'admin' | 'employee' | 'unknown
   }
 }
 
+// Gone for our purposes: a banned profile, a business marked Dead, a disabled or closed ad account.
+// A dead asset asks for nothing and nothing is asked to connect to it; the page offers a backup instead.
+export const isDown = (item: Item) => item.kind in ROWS && statusTone(item.status) === 'red'
+
+// How far along an ad account is, from what it has spent in its life (dollars, as the sync stores it).
+// Jay, 2026-12-24: nothing = no page-like campaign ran; up to $2 = page likes running, first bill not paid;
+// up to $20 = page likes, first bill probably paid; more = in real use.
+export const STAGES = ['Not started', 'Page likes, first bill not paid', 'Page likes, first bill probably paid', 'Active'] as const
+export function stageOf(account: Item): { step: 0 | 1 | 2 | 3; label: string; spent: number } {
+  const spent = Number(account.record.fields['Amount Spent']) || 0
+  const step = spent <= 0 ? 0 : spent <= 2 ? 1 : spent <= 20 ? 2 : 3
+  return { step, label: STAGES[step], spent }
+}
+
 export interface Resolved {
   profiles: Item[]
   backupProfiles: Item[]
@@ -75,6 +104,7 @@ export interface Resolved {
   allProfiles: Item[]
   allBms: Item[]
   allAccounts: Item[]
+  waiting: Set<string>
 }
 
 // ids that no longer exist are dropped quietly
@@ -90,7 +120,13 @@ export function resolve(data: Data, slots: Slots): Resolved {
     pages: pick('page', slots.pages),
     pixels: pick('pixel', slots.pixels),
   }
-  return { ...r, allProfiles: [...r.profiles, ...r.backupProfiles], allBms: [...r.bms, ...r.backupBms], allAccounts: [...r.adAccounts, ...r.backupAdAccounts] }
+  return {
+    ...r,
+    allProfiles: [...r.profiles, ...r.backupProfiles],
+    allBms: [...r.bms, ...r.backupBms],
+    allAccounts: [...r.adAccounts, ...r.backupAdAccounts],
+    waiting: new Set(slots.waiting),
+  }
 }
 
 // Everything one asset should be connected to in this setup, and whether it is.
@@ -100,25 +136,54 @@ export interface Link {
   ok: boolean
   // connected, but only as an employee of that business
   employee?: boolean
+  // not connected yet, but the share has been sent
+  waiting?: boolean
 }
 
 export function linksOf(r: Resolved, item: Item): Link[] {
+  const link = (target: Item, ok: boolean, employee = false): Link => ({ target, ok, employee, waiting: !ok && r.waiting.has(pairKey(item.id, target.id)) })
+  const up = (items: Item[]) => items.filter((other) => !isDown(other))
   if (item.kind === 'profile') {
-    return [
-      ...r.allBms.map((bm) => ({ target: bm, ok: inBm(item, bm), employee: inBm(item, bm) && roleIn(item, bm) === 'employee' })),
-      ...r.pages.map((page) => ({ target: page, ok: profileHasPage(item, page) })),
-    ]
+    return [...up(r.allBms).map((bm) => link(bm, inBm(item, bm), inBm(item, bm) && roleIn(item, bm) === 'employee')), ...r.pages.map((page) => link(page, profileHasPage(item, page)))]
   }
   if (item.kind === 'bm') {
-    return [...r.allProfiles.map((profile) => ({ target: profile, ok: inBm(profile, item) })), ...r.allAccounts.map((account) => ({ target: account, ok: bmHasAccount(item, account) }))]
+    return [...up(r.allProfiles).map((profile) => link(profile, inBm(profile, item))), ...up(r.allAccounts).map((account) => link(account, bmHasAccount(item, account)))]
   }
-  return [...r.allBms.map((bm) => ({ target: bm, ok: bmHasAccount(bm, item) })), ...r.pixels.map((pixel) => ({ target: pixel, ok: accountHasPixel(item, pixel) }))]
+  return [...up(r.allBms).map((bm) => link(bm, bmHasAccount(bm, item))), ...r.pixels.map((pixel) => link(pixel, accountHasPixel(item, pixel)))]
+}
+
+// The whole setup as one ring: every connection it needs, plus one for each needed slot still empty.
+export function progress(r: Resolved): { have: number; need: number } {
+  let have = 0
+  let need = 0
+  for (const kind of Object.keys(ROWS) as RowKind[]) need += Math.max(0, SLOT_PLAN[kind].need - r[ROWS[kind].main].filter((item) => !isDown(item)).length)
+  // counted from the profiles and the ad accounts, so each pair is counted once
+  for (const item of [...r.allProfiles, ...r.allAccounts]) {
+    if (isDown(item)) continue
+    for (const link of linksOf(r, item)) {
+      need += 1
+      if (link.ok) have += 1
+    }
+  }
+  return { have, need }
+}
+
+// The backup to put in a dead asset's place: a working one of the same kind, the best connected first.
+export function bestBackup(r: Resolved, item: Item): Item | undefined {
+  if (!(item.kind in ROWS)) return undefined
+  const share = (other: Item) => {
+    const links = linksOf(r, other)
+    return links.length ? links.filter((link) => link.ok).length / links.length : 0
+  }
+  return r[ROWS[item.kind as RowKind].backup]
+    .filter((other) => !isDown(other))
+    .sort((a, b) => share(b) - share(a))[0]
 }
 
 // How many ways in an ad account has: business managers of this setup that hold it, and working
 // profiles of this setup that sit in at least one of those. Two of each means one can die.
 export function waysIn(r: Resolved, account: Item) {
-  const holders = r.allBms.filter((bm) => bmHasAccount(bm, account))
+  const holders = r.allBms.filter((bm) => !isDown(bm) && bmHasAccount(bm, account))
   const people = r.allProfiles.filter((profile) => !isDeadProfile(profile) && holders.some((bm) => inBm(profile, bm)))
   return { bms: holders.length, profiles: people.length, safe: holders.length >= 2 && people.length >= 2 }
 }
@@ -129,16 +194,27 @@ export interface Todo {
   text: string
   how: string
   weight: number
+  // the two records a missing link is between, and whether its share has been sent
+  pair?: string
+  waiting?: boolean
 }
 
 export function todos(r: Resolved): Todo[] {
   const list: Todo[] = []
-  for (const account of r.allAccounts) {
+  // dead assets are left out: there is nothing to connect to them
+  const profiles = r.allProfiles.filter((item) => !isDown(item))
+  const bms = r.allBms.filter((item) => !isDown(item))
+  const accounts = r.allAccounts.filter((item) => !isDown(item))
+  const missing = (a: Item, b: Item, todo: Omit<Todo, 'pair' | 'waiting'>) => {
+    const pair = pairKey(a.id, b.id)
+    list.push({ ...todo, pair, waiting: r.waiting.has(pair) })
+  }
+  for (const account of accounts) {
     const ways = waysIn(r, account)
-    for (const bm of r.allBms) {
+    for (const bm of bms) {
       if (bmHasAccount(bm, account)) continue
       // a share that takes an account from one way in to two matters most
-      list.push({
+      missing(account, bm, {
         key: `share:${account.id}:${bm.id}`,
         text: `Share ad account ${account.name} with ${bm.name}`,
         how: 'In Business Settings of the business that owns the ad account: Partners, share the ad account.',
@@ -147,7 +223,7 @@ export function todos(r: Resolved): Todo[] {
     }
     for (const pixel of r.pixels) {
       if (accountHasPixel(account, pixel)) continue
-      list.push({
+      missing(account, pixel, {
         key: `pixel:${account.id}:${pixel.id}`,
         text: `Connect pixel ${pixel.name} to ad account ${account.name}`,
         how: "In the pixel owner's Business Settings: Data Sources, add the ad account to the pixel.",
@@ -155,11 +231,11 @@ export function todos(r: Resolved): Todo[] {
       })
     }
   }
-  for (const profile of r.allProfiles) {
-    for (const bm of r.allBms) {
+  for (const profile of profiles) {
+    for (const bm of bms) {
       if (!inBm(profile, bm)) {
-        const unlocked = r.allAccounts.filter((account) => bmHasAccount(bm, account)).length
-        list.push({
+        const unlocked = accounts.filter((account) => bmHasAccount(bm, account)).length
+        missing(profile, bm, {
           key: `join:${profile.id}:${bm.id}`,
           text: `Add ${profile.name} to ${bm.name}`,
           how: 'An admin of that business invites the profile; the profile accepts inside its AdsPower browser.',
@@ -176,7 +252,7 @@ export function todos(r: Resolved): Todo[] {
     }
     for (const page of r.pages) {
       if (profileHasPage(profile, page)) continue
-      list.push({
+      missing(profile, page, {
         key: `page:${profile.id}:${page.id}`,
         text: `Give ${profile.name} access to page ${page.name}`,
         how: 'In the Business Settings that hold the page: Pages, add the person.',
@@ -184,5 +260,6 @@ export function todos(r: Resolved): Todo[] {
       })
     }
   }
-  return list.sort((a, b) => b.weight - a.weight || a.text.localeCompare(b.text))
+  // what has been sent already goes to the end
+  return list.sort((a, b) => Number(a.waiting ?? false) - Number(b.waiting ?? false) || b.weight - a.weight || a.text.localeCompare(b.text))
 }

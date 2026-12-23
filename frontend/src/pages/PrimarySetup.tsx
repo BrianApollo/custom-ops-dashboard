@@ -1,26 +1,34 @@
-import { Check, ChevronDown, Plus, RefreshCcw, Trash2, X } from 'lucide-react'
+import { ArrowLeftRight, Check, ChevronDown, Clock, Plus, RefreshCcw, ShieldCheck, Trash2, X } from 'lucide-react'
 import { Popover } from 'radix-ui'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useAuth } from '../auth'
 import {
   accountHasPixel,
+  bestBackup,
   bmHasAccount,
   EMPTY,
   inBm,
+  isDown,
   linksOf,
+  pairKey,
   parseSlots,
   profileHasPage,
+  progress,
   resolve,
   roleIn,
+  ROWS,
+  SLOT_KEYS,
   SLOT_PLAN,
+  stageOf,
   todos,
   waysIn,
   type Resolved,
+  type RowKind,
   type SlotKey,
   type Slots,
 } from '../components/fb-setup/model'
 import { isDeadProfile, KINDS, statusTone, tokenState, useInfrastructure, when, type Item, type Kind, type Tone } from '../components/infrastructure/model'
-import { button, Combobox, Select, Tip } from '../components/ui'
+import { button, Combobox, Tip } from '../components/ui'
 import { useRecords } from '../data'
 import { api, ApiError, text, type ApiRecord } from '../lib/api'
 
@@ -37,6 +45,10 @@ interface SyncState {
 interface SyncCounts {
   errors: number
 }
+interface Wire {
+  d: string
+  waiting: boolean
+}
 interface Option {
   value: string
   label: string
@@ -50,6 +62,8 @@ export function PrimarySetup() {
   const setups = useRecords('fb_setups', { fields: 'Name,Slots' })
   const [currentId, setCurrentId] = useState(() => localStorage.getItem(CURRENT_KEY) ?? '')
   const [slots, setSlots] = useState<Slots>(EMPTY)
+  // the setup `slots` was read from: for one render after switching, `current` is already the next one
+  const [loadedId, setLoadedId] = useState('')
   const [name, setName] = useState('')
   const [notice, setNotice] = useState('')
   const [sync, setSync] = useState<SyncState>()
@@ -58,7 +72,11 @@ export function PrimarySetup() {
   const [showList, setShowList] = useState(false)
   const syncing = useRef(false)
   const board = useRef<HTMLDivElement>(null)
-  const [wires, setWires] = useState<string[]>([])
+  const [wires, setWires] = useState<Wire[]>([])
+  const [cheer, setCheer] = useState(false)
+  // a setup just created: opened once the list has it (until then the one on screen stays)
+  const [wanted, setWanted] = useState('')
+  const seen = useRef<{ id: string; full: boolean }>(undefined)
 
   const current: ApiRecord | undefined = setups.records?.find((record) => record.id === currentId) ?? setups.records?.[0]
 
@@ -66,6 +84,7 @@ export function PrimarySetup() {
   useEffect(() => {
     if (!current) return
     setSlots(parseSlots(current.fields.Slots))
+    setLoadedId(current.id)
     setName(text(current, 'Name'))
     setConfirmDelete(false)
     if (current.id !== currentId) setCurrentId(current.id)
@@ -73,7 +92,28 @@ export function PrimarySetup() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current?.id, current?.fields.Slots, current?.fields.Name])
 
+  useEffect(() => {
+    if (!wanted || !setups.records?.some((record) => record.id === wanted)) return
+    setCurrentId(wanted)
+    setWanted('')
+  }, [wanted, setups.records])
+
   const r = useMemo(() => (data ? resolve(data, slots) : undefined), [data, slots])
+  const total = useMemo(() => (r ? progress(r) : undefined), [r])
+  const full = !!total && total.need > 0 && total.have === total.need
+  const ready = !!total
+
+  // a small cheer when this setup's last missing piece falls into place (not when a finished one is opened)
+  useEffect(() => {
+    if (!current || loadedId !== current.id || !ready) return
+    const before = seen.current
+    seen.current = { id: current.id, full }
+    if (before?.id !== current.id || before.full || !full) return
+    setCheer(true)
+    const timer = setTimeout(() => setCheer(false), 1500)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current?.id, loadedId, full, ready])
 
   // A dashed line from the tapped asset to each asset of this setup it is not connected to yet.
   // Drawn from where the tiles really are, so it is worked out again whenever they move.
@@ -86,7 +126,7 @@ export function PrimarySetup() {
       const tile = (key: string) => box!.querySelector<HTMLElement>(`[data-key="${key}"]`)?.getBoundingClientRect()
       const a = tile(from!.key)
       if (!a) return setWires([])
-      const lines: string[] = []
+      const lines: Wire[] = []
       for (const link of linksOf(r!, from!)) {
         const b = link.ok ? undefined : tile(link.target.key)
         if (!b) continue
@@ -96,7 +136,7 @@ export function PrimarySetup() {
         const x2 = b.left + b.width / 2 - frame.left
         const y2 = (below ? b.top : b.bottom) - frame.top
         const mid = (y1 + y2) / 2
-        lines.push(`M${x1},${y1} C${x1},${mid} ${x2},${mid} ${x2},${y2}`)
+        lines.push({ d: `M${x1},${y1} C${x1},${mid} ${x2},${mid} ${x2},${y2}`, waiting: !!link.waiting })
       }
       setWires(lines)
     }
@@ -126,13 +166,30 @@ export function PrimarySetup() {
   const add = (key: SlotKey, id: string) => id && !slots[key].includes(id) && void save({ ...slots, [key]: [...slots[key], id] })
   const remove = (key: SlotKey, id: string) => void save({ ...slots, [key]: slots[key].filter((other) => other !== id) })
 
+  // A cross in the tables, tapped: the share has been sent, so it waits instead of nagging. Tapped again: not sent.
+  // Marks for links that have since connected, or left the setup, are dropped on the way.
+  function toggleWaiting(a: Item, b: Item) {
+    if (!r) return
+    const key = pairKey(a.id, b.id)
+    const open = new Set(todos(r).map((todo) => todo.pair))
+    const kept = slots.waiting.filter((other) => other !== key && open.has(other))
+    void save({ ...slots, waiting: slots.waiting.includes(key) ? kept : [...kept, key] })
+  }
+
+  // a dead asset gives its place to a backup, which leaves the backups
+  function swap(dead: Item, backup: Item) {
+    const row = ROWS[dead.kind as RowKind]
+    void save({ ...slots, [row.main]: slots[row.main].map((id) => (id === dead.id ? backup.id : id)), [row.backup]: slots[row.backup].filter((id) => id !== backup.id) })
+    setPicked('')
+  }
+
   async function createSetup() {
     try {
       const record = await api<ApiRecord>('/data/fb_setups', {
         method: 'POST',
         body: { fields: { Name: `Setup ${(setups.records?.length ?? 0) + 1}`, Slots: JSON.stringify(EMPTY) } },
       })
-      setCurrentId(record.id)
+      setWanted(record.id)
       setPicked('')
       setups.reload()
     } catch (err) {
@@ -210,58 +267,78 @@ export function PrimarySetup() {
     )
   }
 
-  const used = new Set(Object.values(slots).flat())
+  const used = new Set(SLOT_KEYS.flatMap((key) => slots[key]))
   const candidates = (items: Item[]): Option[] =>
     items
       .filter((item) => !item.hidden && !used.has(item.id) && !isDeadProfile(item))
       .map((item) => ({ value: item.id, label: item.name, detail: item.fbId, badge: item.status || undefined }))
   const list = todos(r)
+  const toDo = list.filter((todo) => !todo.waiting).length
+  const sent = list.length - toDo
+  const dead = [...r.profiles, ...r.bms, ...r.adAccounts].filter(isDown)
+  const open = (id: string) => {
+    setCurrentId(id)
+    setPicked('')
+  }
   const syncable = r.allProfiles.filter((profile) => profile.record.fields.hasToken && !isDeadProfile(profile))
   const lastSyncs = r.allProfiles.map((profile) => text(profile.record, 'Last Sync')).filter(Boolean).sort()
   const isSyncing = sync?.current !== undefined
   const pickedItem = data.byKey.get(picked)
-  const pickedKey = pickedItem && (Object.keys(slots) as SlotKey[]).find((key) => slots[key].includes(pickedItem.id))
+  const pickedKey = pickedItem && SLOT_KEYS.find((key) => slots[key].includes(pickedItem.id))
   const toggle = (item: Item) => setPicked(picked === item.key ? '' : item.key)
   // how every other tile stands to the tapped one
   const marks = new Map<string, Mark>()
   if (pickedItem) {
     marks.set(pickedItem.key, 'picked')
-    for (const link of linksOf(r, pickedItem)) marks.set(link.target.key, link.ok ? 'yes' : 'no')
+    for (const link of linksOf(r, pickedItem)) marks.set(link.target.key, link.ok ? 'yes' : link.waiting ? 'wait' : 'no')
   }
   const markOf = (item: Item): Mark | undefined => (pickedItem ? (marks.get(item.key) ?? 'other') : undefined)
 
   return (
     <div>
       <div className="flex flex-wrap items-center gap-2">
-        <input
-          aria-label="Setup name"
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          onBlur={rename}
-          onKeyDown={(event) => event.key === 'Enter' && (event.target as HTMLInputElement).blur()}
-          size={Math.max(4, name.length)}
-          className="rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-2xl font-semibold tracking-tight outline-none hover:border-neutral-300 focus:border-blue-700"
-        />
-        {setups.records.length > 1 && (
-          <Select
-            label="Setup"
-            value={current.id}
-            options={setups.records.map((record) => ({ value: record.id, label: text(record, 'Name') || 'Unnamed' }))}
-            onValueChange={(id) => {
-              setCurrentId(id)
-              setPicked('')
-            }}
-            className="w-40"
-          />
-        )}
-        <Needed kind="page" items={r.pages} options={candidates(data.pages)} onAdd={(id) => add('pages', id)} onRemove={(id) => remove('pages', id)} />
-        <Needed kind="pixel" items={r.pixels} options={candidates(data.pixels)} onAdd={(id) => add('pixels', id)} onRemove={(id) => remove('pixels', id)} />
-        <span className="flex-1" />
+        {/* every setup side by side, each with its own ring; the open one is the title and can be renamed */}
+        {setups.records.map((record) => {
+          if (record.id !== current.id) {
+            const other = progress(resolve(data, parseSlots(record.fields.Slots)))
+            return (
+              <button
+                key={record.id}
+                onClick={() => open(record.id)}
+                data-setup={record.id}
+                className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-base font-medium text-neutral-400 hover:text-neutral-900 focus-visible:outline-2 focus-visible:outline-blue-700"
+              >
+                <Ring have={other.have} need={other.need} className="size-4" />
+                {text(record, 'Name') || 'Unnamed'}
+              </button>
+            )
+          }
+          return (
+            <span key={record.id} className="inline-flex items-center gap-1">
+              <span className={`relative inline-flex ${cheer ? 'motion-safe:animate-pop rounded-full' : ''}`}>
+                <Ring have={total?.have ?? 0} need={total?.need ?? 0} className="size-7" />
+                {cheer && <Burst />}
+              </span>
+              <input
+                aria-label="Setup name"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                onBlur={rename}
+                onKeyDown={(event) => event.key === 'Enter' && (event.target as HTMLInputElement).blur()}
+                size={Math.max(4, name.length)}
+                className="field-sizing-content min-w-16 rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-2xl font-semibold tracking-tight outline-none hover:border-neutral-300 focus:border-blue-700"
+              />
+            </span>
+          )
+        })}
         <Tip label="New setup">
           <button onClick={createSetup} aria-label="New setup" className={button.icon}>
             <Plus className="size-4" />
           </button>
         </Tip>
+        <Needed kind="page" items={r.pages} options={candidates(data.pages)} onAdd={(id) => add('pages', id)} onRemove={(id) => remove('pages', id)} />
+        <Needed kind="pixel" items={r.pixels} options={candidates(data.pixels)} onAdd={(id) => add('pixels', id)} onRemove={(id) => remove('pixels', id)} />
+        <span className="flex-1" />
         {confirmDelete ? (
           <>
             <button onClick={deleteSetup} className={`${button.secondary} border-red-300 text-red-700`}>
@@ -280,7 +357,13 @@ export function PrimarySetup() {
         )}
         <button onClick={() => setShowList(!showList)} aria-expanded={showList} className={button.secondary}>
           Connections
-          <span className={`tabular-nums ${list.length ? 'text-amber-700' : 'text-emerald-700'}`}>{list.length}</span>
+          <span className={`tabular-nums ${toDo ? 'text-amber-700' : 'text-emerald-700'}`}>{toDo}</span>
+          {sent > 0 && (
+            <span className="inline-flex items-center gap-0.5 text-blue-700 tabular-nums">
+              <Clock className="size-3.5" aria-label="Waiting" />
+              {sent}
+            </span>
+          )}
           <ChevronDown className={`size-4 ${showList ? 'rotate-180' : ''}`} />
         </button>
         <Tip label={lastSyncs.length ? `Last synced ${when(lastSyncs[0])}` : 'Not synced yet'}>
@@ -305,10 +388,36 @@ export function PrimarySetup() {
         </p>
       )}
 
-      <div ref={board} className="relative mt-4 divide-y divide-neutral-100">
+      {dead.length > 0 && (
+        <ul aria-label="Needs replacing" className="mt-3 space-y-1.5">
+          {dead.map((item) => {
+            const backup = bestBackup(r, item)
+            return (
+              <li key={item.key} className="flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-xl border border-red-300 px-3.5 py-2 text-sm">
+                <span className="size-2 shrink-0 rounded-full bg-red-500" />
+                <span>
+                  <span className="font-semibold">{item.name}</span> <span className="text-red-700">is {item.status.toLowerCase()}</span>
+                </span>
+                <span className="flex-1" />
+                {backup ? (
+                  <button onClick={() => swap(item, backup)} className={button.secondary}>
+                    <ArrowLeftRight className="size-4" />
+                    Swap in {backup.name}
+                  </button>
+                ) : (
+                  <span className="text-xs text-neutral-500">No backup ready</span>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+
+      {/* keyed by the setup the slots came from, so tiles start fresh on a switch and only cheer for real changes */}
+      <div key={loadedId} ref={board} className="relative mt-4 divide-y divide-neutral-100">
         <svg aria-hidden className="pointer-events-none absolute inset-0 size-full">
-          {wires.map((d) => (
-            <path key={d} d={d} fill="none" strokeWidth="2" strokeDasharray="5 5" strokeLinecap="round" className="stroke-amber-500" />
+          {wires.map((wire) => (
+            <path key={wire.d} d={wire.d} fill="none" strokeWidth="2" strokeDasharray="5 5" strokeLinecap="round" className={wire.waiting ? 'stroke-blue-400' : 'stroke-amber-500'} />
           ))}
         </svg>
         <Row
@@ -345,21 +454,53 @@ export function PrimarySetup() {
         />
       )}
 
-      {showList && <ToConnect r={r} />}
+      {showList && <ToConnect r={r} onWait={toggleWaiting} />}
     </div>
   )
 }
 
 // The ring: how much of what this asset should reach is connected. Full and green when all of it is.
-function Ring({ have, need }: { have: number; need: number }) {
+// The part of it whose share has been sent and is waiting shows in blue after the connected part.
+function Ring({ have, need, waiting = 0, className = 'size-[22px]' }: { have: number; need: number; waiting?: number; className?: string }) {
   const share = need ? have / need : 1
   const round = 2 * Math.PI * 8
+  const label = need ? `${have} of ${need} connected${waiting ? `, ${waiting} waiting` : ''}` : 'Nothing to connect yet'
   return (
-    <svg viewBox="0 0 22 22" className="size-[22px] shrink-0 -rotate-90" role="img" aria-label={need ? `${have} of ${need} connected` : 'Nothing to connect yet'}>
-      <title>{need ? `${have} of ${need} connected` : 'Nothing to connect yet'}</title>
+    <svg viewBox="0 0 22 22" className={`${className} shrink-0 -rotate-90`} role="img" aria-label={label}>
+      <title>{label}</title>
       <circle cx="11" cy="11" r="8" fill="none" strokeWidth="4" className="stroke-neutral-200" />
-      {need > 0 && <circle cx="11" cy="11" r="8" fill="none" strokeWidth="4" strokeLinecap="round" strokeDasharray={`${round * share} ${round}`} className={share === 1 ? 'stroke-emerald-600' : 'stroke-amber-500'} />}
+      {waiting > 0 && <circle cx="11" cy="11" r="8" fill="none" strokeWidth="4" strokeLinecap="round" strokeDasharray={`${(round * (have + waiting)) / need} ${round}`} className="stroke-blue-300" />}
+      {need > 0 && have > 0 && <circle cx="11" cy="11" r="8" fill="none" strokeWidth="4" strokeLinecap="round" strokeDasharray={`${round * share} ${round}`} className={share === 1 ? 'stroke-emerald-600' : 'stroke-amber-500'} />}
     </svg>
+  )
+}
+
+// a few dots flying out from the setup's ring when it completes
+function Burst() {
+  const INK = ['bg-emerald-500', 'bg-blue-500', 'bg-amber-400', 'bg-emerald-400']
+  return (
+    <span aria-hidden className="pointer-events-none absolute inset-0 hidden motion-safe:block">
+      {Array.from({ length: 10 }, (_, index) => (
+        <span key={index} className={`absolute top-1/2 left-1/2 size-1.5 rounded-full ${INK[index % INK.length]} animate-burst`} style={{ '--turn': `${index * 36}deg` } as CSSProperties} />
+      ))}
+    </span>
+  )
+}
+
+// How far along an ad account is, as three bars: none lit = never ran, one or two = page likes, three = in real use
+function Spend({ account }: { account: Item }) {
+  const stage = stageOf(account)
+  const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: stage.spent < 100 ? 2 : 0 }).format(stage.spent)
+  const label = `${stage.label} · ${money} spent`
+  const lit = stage.step === 3 ? 'fill-emerald-600' : 'fill-amber-500'
+  return (
+    <Tip label={label}>
+      <svg viewBox="0 0 14 14" className="size-3.5 shrink-0" role="img" aria-label={label} data-stage={stage.step}>
+        {[0, 1, 2].map((bar) => (
+          <rect key={bar} x={bar * 5} y={9 - bar * 4} width="3.5" height={5 + bar * 4} rx="1" className={bar < stage.step ? lit : 'fill-neutral-200'} />
+        ))}
+      </svg>
+    </Tip>
   )
 }
 
@@ -376,10 +517,11 @@ function trouble(item: Item): { tone: Tone; label: string } | undefined {
 }
 
 // picked = the tapped tile; yes / no = connected to it or not; other = nothing to do with it
-type Mark = 'picked' | 'yes' | 'no' | 'other'
+type Mark = 'picked' | 'yes' | 'wait' | 'no' | 'other'
 const MARK: Record<Mark, string> = {
   picked: 'border-blue-700 ring-2 ring-blue-700/20',
   yes: 'border-emerald-600',
+  wait: 'border-dashed border-blue-400',
   no: 'border-dashed border-amber-500',
   other: 'border-neutral-200 opacity-50',
 }
@@ -389,29 +531,54 @@ function Tile({ r, item, mark, onPick }: { r: Resolved; item: Item; mark?: Mark;
   const links = linksOf(r, item)
   const bad = trouble(item)
   const have = links.filter((link) => link.ok).length
-  // the tile wears the ring's colour: green when everything is connected, amber while something is missing
-  const state = !links.length ? 'none' : have === links.length ? 'done' : 'part'
-  const EDGE = { none: 'border-neutral-200 hover:border-neutral-400', done: 'border-emerald-500 hover:border-emerald-600', part: 'border-amber-400 hover:border-amber-500' }
-  const INK = { none: 'text-neutral-500', done: 'text-emerald-600', part: 'text-amber-500' }
+  // the tile wears the ring's colour: green when everything is connected, amber while something is missing;
+  // red when the asset itself is gone
+  const state = isDown(item) ? 'down' : !links.length ? 'none' : have === links.length ? 'done' : 'part'
+  const EDGE = {
+    none: 'border-neutral-200 hover:border-neutral-400',
+    done: 'border-emerald-500 hover:border-emerald-600',
+    part: 'border-amber-400 hover:border-amber-500',
+    down: 'border-red-400 hover:border-red-500',
+  }
+  const INK = { none: 'text-neutral-500', done: 'text-emerald-600', part: 'text-amber-500', down: 'text-red-500' }
+  const ways = item.kind === 'adAccount' && state !== 'down' ? waysIn(r, item) : undefined
+  // a short pop when the ring closes while the page is open
+  const [pop, setPop] = useState(false)
+  const was = useRef(state)
+  useEffect(() => {
+    const before = was.current
+    was.current = state
+    if (before !== 'part' || state !== 'done') return
+    setPop(true)
+    const timer = setTimeout(() => setPop(false), 700)
+    return () => clearTimeout(timer)
+  }, [state])
   return (
     <button
       onClick={onPick}
       data-key={item.key}
       aria-pressed={mark === 'picked'}
+      data-state={state}
       className={`relative z-[1] flex h-[42px] w-56 items-center gap-2 rounded-xl border-[1.5px] bg-white pr-2.5 pl-3 text-left text-sm focus-visible:outline-2 focus-visible:outline-blue-700 ${
         mark ? MARK[mark] : EDGE[state]
-      }`}
+      } ${pop ? 'motion-safe:animate-pop' : ''}`}
     >
       <Icon className={`size-4 shrink-0 ${INK[state]}`} />
       <span className="min-w-0 flex-1 truncate font-medium" title={item.name}>
         {item.name}
       </span>
+      {item.kind === 'adAccount' && state !== 'down' && <Spend account={item} />}
+      {ways?.safe && (
+        <Tip label={`Backed up: ${ways.bms} BMs and ${ways.profiles} profiles reach it`}>
+          <ShieldCheck className="size-4 shrink-0 text-emerald-600" aria-label="Backed up" />
+        </Tip>
+      )}
       {bad && (
         <Tip label={bad.label}>
           <span className={`size-2 shrink-0 rounded-full ${bad.tone === 'red' ? 'bg-red-500' : 'bg-amber-500'}`} />
         </Tip>
       )}
-      <Ring have={have} need={links.length} />
+      <Ring have={have} need={links.length} waiting={links.filter((link) => link.waiting).length} />
     </button>
   )
 }
@@ -466,15 +633,17 @@ function Row({ kind, r, items, backups, options, markOf, onPick, onAdd }: RowPro
   const noun = KINDS[kind].plural.toLowerCase()
   const plan = SLOT_PLAN[kind as keyof typeof SLOT_PLAN]
   // empty slots still to fill, then lighter ones that are welcome but not needed; past those, a small plus
+  // a dead one keeps its place until it is swapped or removed, but does not count
+  const working = items.filter((item) => !isDown(item)).length
   const needed = Math.max(0, plan.need - items.length)
   const welcome = Math.max(0, plan.nice - Math.max(items.length, plan.need))
-  const enough = items.length >= plan.need
+  const enough = working >= plan.need
   return (
     <section aria-label={KINDS[kind].plural} className="grid gap-3 py-4 lg:grid-cols-[9rem_minmax(0,1fr)_15rem]">
       <h2 className={ROW_LABEL}>
         {kind === 'bm' ? 'BMs' : KINDS[kind].plural}
         <span className={`ml-1 font-semibold ${enough ? 'text-emerald-600' : 'text-neutral-400'}`}>
-          {items.length}/{plan.need}
+          {working}/{plan.need}
         </span>
       </h2>
       <div className="flex flex-wrap items-center gap-2">
@@ -537,7 +706,8 @@ function Needed({ kind, items, options, onAdd, onRemove }: { kind: Kind; items: 
 // What the tapped asset still needs, in one line
 function Needs({ r, item, onRemove }: { r: Resolved; item: Item; onRemove: () => void }) {
   const links = linksOf(r, item)
-  const missing = links.filter((link) => !link.ok)
+  const missing = links.filter((link) => !link.ok && !link.waiting)
+  const waiting = links.filter((link) => link.waiting)
   const employee = links.filter((link) => link.employee)
   const ways = item.kind === 'adAccount' ? waysIn(r, item) : undefined
   return (
@@ -549,7 +719,13 @@ function Needs({ r, item, onRemove }: { r: Resolved; item: Item; onRemove: () =>
           <span>{missing.map((link) => link.target.name).join(' · ')}</span>
         </>
       ) : (
-        <span className="text-emerald-700">{links.length ? 'connected to everything' : 'nothing to connect yet'}</span>
+        !waiting.length && <span className="text-emerald-700">{links.length ? 'connected to everything' : 'nothing to connect yet'}</span>
+      )}
+      {waiting.length > 0 && (
+        <>
+          <span className="text-blue-700">{missing.length ? '· waiting for' : 'waiting for'}</span>
+          <span>{waiting.map((link) => link.target.name).join(' · ')}</span>
+        </>
       )}
       {employee.length > 0 && <span className="text-amber-700">· employee in {employee.map((link) => link.target.name).join(', ')}</span>}
       {ways && !ways.safe && <span className="text-amber-700">· not backed up</span>}
@@ -563,7 +739,7 @@ function Needs({ r, item, onRemove }: { r: Resolved; item: Item; onRemove: () =>
 
 // Behind the "Connections" button: the two tables. The share plan (what to do, most useful first)
 // stays folded away under them until someone asks for it.
-function ToConnect({ r }: { r: Resolved }) {
+function ToConnect({ r, onWait }: { r: Resolved; onWait: (a: Item, b: Item) => void }) {
   const list = todos(r)
   const [plan, setPlan] = useState(false)
   return (
@@ -571,6 +747,8 @@ function ToConnect({ r }: { r: Resolved }) {
       {r.allProfiles.length > 0 && (r.allBms.length > 0 || r.pages.length > 0) && (
         <Grid
           title="Profiles – BMs"
+          waiting={r.waiting}
+          onWait={onWait}
           rows={r.allProfiles}
           groups={[
             {
@@ -589,6 +767,8 @@ function ToConnect({ r }: { r: Resolved }) {
       {r.allAccounts.length > 0 && (r.allBms.length > 0 || r.pixels.length > 0) && (
         <Grid
           title="BMs – Ad accounts"
+          waiting={r.waiting}
+          onWait={onWait}
           rows={r.allAccounts}
           groups={[
             { kind: 'bm', columns: r.allBms, cell: (account, bm) => ({ ok: bmHasAccount(bm, account) }) },
@@ -607,9 +787,15 @@ function ToConnect({ r }: { r: Resolved }) {
           {plan && (
             <ol className="mt-2 divide-y divide-neutral-100 rounded-xl border border-neutral-200">
               {list.map((todo, index) => (
-                <li key={todo.key} className="flex gap-3 px-4 py-2 text-sm" title={todo.how}>
+                <li key={todo.key} className={`flex items-center gap-3 px-4 py-2 text-sm ${todo.waiting ? 'text-neutral-500' : ''}`} title={todo.how}>
                   <span className="w-5 shrink-0 text-right text-neutral-400 tabular-nums">{index + 1}</span>
                   {todo.text}
+                  {todo.waiting && (
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-blue-700">
+                      <Clock className="size-3.5" />
+                      Waiting
+                    </span>
+                  )}
                 </li>
               ))}
             </ol>
@@ -631,11 +817,13 @@ interface GridGroup {
   cell: (row: Item, column: Item) => Cell
 }
 
-function Grid({ title, rows, groups }: { title: string; rows: Item[]; groups: GridGroup[] }) {
+// A cross is a button: tap it once the share has been sent and it becomes a clock; tap the clock to undo.
+function Grid({ title, rows, groups, waiting, onWait }: { title: string; rows: Item[]; groups: GridGroup[]; waiting: Set<string>; onWait: (row: Item, column: Item) => void }) {
   const shown = groups.filter((group) => group.columns.length)
   // the first column of every group after the first carries the dividing line
   const columns = shown.flatMap((group, g) => group.columns.map((column, c) => ({ group, column, divide: g > 0 && c === 0 })))
   const LINE = 'border-l-2 border-l-blue-600'
+  const GONE = 'text-red-600 line-through'
   return (
     <div className="mt-4 w-fit max-w-full overflow-x-auto rounded-xl border border-neutral-200 first:mt-0">
       <table className="table-fixed text-sm">
@@ -656,7 +844,7 @@ function Grid({ title, rows, groups }: { title: string; rows: Item[]; groups: Gr
                 <th key={column.key} scope="col" className={`px-4 py-2.5 font-medium ${divide ? LINE : ''}`}>
                   <span className="flex items-center gap-1.5" title={column.name}>
                     <Icon className="size-3.5 shrink-0 text-neutral-400" />
-                    <span className="truncate">{column.name}</span>
+                    <span className={`truncate ${isDown(column) ? GONE : ''}`}>{column.name}</span>
                   </span>
                 </th>
               )
@@ -666,11 +854,12 @@ function Grid({ title, rows, groups }: { title: string; rows: Item[]; groups: Gr
         <tbody className="divide-y divide-neutral-100">
           {rows.map((row) => (
             <tr key={row.key}>
-              <th scope="row" className="truncate px-4 py-2 text-left font-medium" title={row.name}>
+              <th scope="row" className={`truncate px-4 py-2 text-left font-medium ${isDown(row) ? GONE : ''}`} title={row.name}>
                 {row.name}
               </th>
               {columns.map(({ group, column, divide }) => {
                 const cell = group.cell(row, column)
+                const wait = !cell.ok && waiting.has(pairKey(row.id, column.id))
                 return (
                   <td key={column.key} className={`px-4 py-2 whitespace-nowrap ${divide ? LINE : ''}`}>
                     {cell.ok ? (
@@ -681,9 +870,19 @@ function Grid({ title, rows, groups }: { title: string; rows: Item[]; groups: Gr
                         {cell.label}
                       </span>
                     ) : (
-                      <span className="inline-flex size-7 items-center justify-center rounded-full bg-red-100 text-red-600">
-                        <X className="size-4" strokeWidth={3.5} aria-label="Not connected" />
-                      </span>
+                      <Tip label={wait ? 'Sent. Tap if it was not' : 'Tap once the share is sent'}>
+                        <button
+                          onClick={() => onWait(row, column)}
+                          aria-pressed={wait}
+                          aria-label={`${row.name} – ${column.name}: ${wait ? 'waiting' : 'not connected'}`}
+                          className={`inline-flex items-center gap-1.5 rounded-full text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${wait ? 'text-blue-700' : 'text-red-600'}`}
+                        >
+                          <span className={`inline-flex size-7 items-center justify-center rounded-full ${wait ? 'bg-blue-100' : 'bg-red-100 hover:bg-red-200'}`}>
+                            {wait ? <Clock className="size-4" strokeWidth={3} /> : <X className="size-4" strokeWidth={3.5} />}
+                          </span>
+                          {wait && 'Waiting'}
+                        </button>
+                      </Tip>
                     )}
                   </td>
                 )
