@@ -1,4 +1,4 @@
-import { ArrowLeftRight, ArrowRight, Check, CheckCheck, ChevronDown, ClipboardPaste, Copy, FilePlus2, Handshake, Link2, Plus, RefreshCcw, ShieldCheck, Trash2, User, X } from 'lucide-react'
+import { ArrowLeftRight, ArrowRight, BadgeCheck, Check, CheckCheck, ChevronDown, ClipboardPaste, Copy, FilePlus2, Handshake, Link2, Plus, RefreshCcw, ShieldCheck, Trash2, User, X } from 'lucide-react'
 import { Popover } from 'radix-ui'
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useAuth } from '../auth'
@@ -1301,22 +1301,27 @@ function ShareSteps({ way, help, copied, onCopy }: { way: ShareWay; help: ShareH
         },
     way.kind === 'request'
       ? { art: mark(ShieldCheck), title: 'Full control, then send', body: <span className="block text-xs text-neutral-500">the owner now has to accept</span> }
-      : {
-          art: mark(ShieldCheck),
-          title: 'Full control, then confirm',
-          body: (
-            <>
-              <span className="block text-xs text-neutral-500">Done at once: the owner is giving it, so nothing to accept</span>
-              {way.review && (
-                <span className="mt-1.5 block">
-                  <span className="mb-1 block text-[11px] text-neutral-400">Only if Facebook asks for a second admin:</span>
-                  {small(way.review, 'Copy review link', 'Review link copied')}
-                </span>
-              )}
-            </>
-          ),
-        },
+      : { art: mark(ShieldCheck), title: 'Full control, then confirm', body: <span className="block text-xs text-neutral-500">that is the last click</span> },
   ]
+  // Both ways have five tiles, so the box keeps one size whichever tab is open (Jay, 2026-12-24).
+  // Sending ends with "nothing to accept" where a request ends with "accept it".
+  if (!way.accept) {
+    tiles.push({
+      art: mark(BadgeCheck),
+      title: 'Nothing to accept',
+      body: (
+        <>
+          <span className="block text-xs text-neutral-500">Done at once: the owner is the one giving it</span>
+          {way.review && (
+            <span className="mt-1.5 block">
+              <span className="mb-1 block text-[11px] text-neutral-400">Only if Facebook asks for a second admin:</span>
+              {small(way.review, 'Copy review link', 'Review link copied')}
+            </span>
+          )}
+        </>
+      ),
+    })
+  }
   if (way.accept) {
     tiles.push({
       art: mark(CheckCheck),
@@ -1331,7 +1336,8 @@ function ShareSteps({ way, help, copied, onCopy }: { way: ShareWay; help: ShareH
     })
   }
   return (
-    <ol data-way={way.kind} data-on={on} className="mt-4 grid gap-x-3 gap-y-5 [grid-template-columns:repeat(auto-fit,minmax(12.5rem,1fr))]">
+    // five equal columns and one height, the same for both ways; narrower screens stack them
+    <ol data-way={way.kind} data-on={on} className="mt-4 grid grid-cols-2 gap-x-3 gap-y-5 sm:grid-cols-3 lg:min-h-[15.5rem] lg:grid-cols-5">
       {tiles.map((tile, index) => (
         <li key={tile.title}>
           <div className="flex items-center gap-2">
