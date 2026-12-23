@@ -1202,8 +1202,8 @@ function ShareBox({ help, copied, onCopy, onClose, onChanged, lead }: { help: Sh
           </span>
         )}
         <span className="flex-1" />
-        {/* the two ways, as tabs in their own colour */}
-        <div role="tablist" aria-label="How to share it" className="flex shrink-0 flex-wrap gap-1.5 lg:flex-nowrap">
+        {/* the two ways as one joined switch: the chosen half is filled with its own colour */}
+        <div role="tablist" aria-label="How to share it" className="inline-flex shrink-0 rounded-full border-[1.5px] border-neutral-300 bg-white p-0.5">
           {help.ways.map((way) => {
             const look = WAY[way.kind]
             const active = way === chosen
@@ -1218,8 +1218,8 @@ function ShareBox({ help, copied, onCopy, onClose, onChanged, lead }: { help: Sh
                   // the chosen way's link replaces the other on the clipboard, so a paste cannot open the wrong screen
                   onCopy(way.link)
                 }}
-                className={`inline-flex items-center gap-2 rounded-full border-[1.5px] px-3.5 py-1.5 text-sm font-semibold whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
-                  active ? `border-transparent text-white ${look.button}` : `border-neutral-300 bg-white hover:border-neutral-400 ${look.ink}`
+                className={`inline-flex items-center gap-2 rounded-full px-3.5 py-1 text-sm font-semibold whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
+                  active ? `text-white ${look.button}` : `hover:bg-neutral-100 ${look.ink}`
                 }`}
               >
                 {look.title}
