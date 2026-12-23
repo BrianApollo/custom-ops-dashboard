@@ -1,7 +1,7 @@
 // Primary Setup: all of this is plain arithmetic over what Infrastructure already loads
 // (useInfrastructure). Nothing here talks to Facebook or to the server.
 import { text } from '../../lib/api'
-import { isDeadProfile, statusTone, type Data, type Item } from '../infrastructure/model'
+import { isDeadProfile, ownerOf, statusTone, type Data, type Item } from '../infrastructure/model'
 
 // record ids, as stored in fb_setups.slots
 export interface Slots {
@@ -291,4 +291,54 @@ export function todos(r: Resolved): Todo[] {
   }
   // the main rows first, then what is for a backup
   return list.sort((a, b) => Number(a.spare ?? false) - Number(b.spare ?? false) || b.weight - a.weight || a.text.localeCompare(b.text))
+}
+
+// Sharing an ad account to a business cannot be sent from our app (Facebook refuses it), so the page hands the
+// staff everything they need to do it by hand in a few clicks (Jay, 2026-12-24): a link that opens the right
+// screen of Business Settings, which profile to open in AdsPower, and the id to paste there.
+// Two routes. `owner`: the business that owns the account gives access (done at once). `request`: when the
+// account has no owning business (a personal account) or none of our profiles is an admin of the owner, the
+// receiving business asks for access and the account's admin accepts.
+export interface ShareHelp {
+  route: 'owner' | 'request'
+  link: string
+  // admins of the business the link opens, ours first in the setup; any one of them can do it
+  openAs: Item[]
+  // what to paste on Facebook's screen, and what it is
+  paste: { what: string; value: string }
+  account: Item
+  bm: Item
+}
+
+const SETTINGS = 'https://business.facebook.com/latest/settings/ad_accounts'
+
+export function shareHelp(data: Data, r: Resolved, account: Item, bm: Item): ShareHelp | undefined {
+  if (!account.fbId || !bm.fbId) return undefined
+  const inSetup = new Set(r.allProfiles.map((profile) => profile.id))
+  // working profiles that are admin of a business (or in it with the role not read yet), the setup's own first
+  const adminsOf = (business: Item) =>
+    data.profiles
+      .filter((profile) => !profile.hidden && !isDeadProfile(profile) && inBm(profile, business) && roleIn(profile, business) !== 'employee')
+      .sort((a, b) => Number(inSetup.has(b.id)) - Number(inSetup.has(a.id)) || Number(roleIn(b, business) === 'admin') - Number(roleIn(a, business) === 'admin') || a.name.localeCompare(b.name))
+  const owner = ownerOf(data, account)
+  const ownerAdmins = owner?.fbId ? adminsOf(owner) : []
+  // the id after # is not sent to Facebook: it only keeps what to paste in sight, in the address bar
+  if (owner?.fbId && ownerAdmins.length) {
+    return {
+      route: 'owner',
+      link: `${SETTINGS}?business_id=${owner.fbId}&selected_asset_id=${account.fbId}&selected_asset_type=ad-account#share-to-${bm.fbId}`,
+      openAs: ownerAdmins,
+      paste: { what: `${bm.name}'s business ID`, value: bm.fbId },
+      account,
+      bm,
+    }
+  }
+  return {
+    route: 'request',
+    link: `${SETTINGS}?business_id=${bm.fbId}#request-${account.fbId}`,
+    openAs: adminsOf(bm),
+    paste: { what: `${account.name}'s ad account ID`, value: account.fbId },
+    account,
+    bm,
+  }
 }
