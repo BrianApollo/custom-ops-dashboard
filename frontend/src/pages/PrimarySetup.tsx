@@ -1157,27 +1157,27 @@ function ShareBox({ help, copied, onCopy, onClose, onChanged }: { help: ShareHel
   }
   return (
     <div role="status" className="mb-3 w-0 min-w-full rounded-2xl border-[1.5px] border-neutral-300 bg-white p-4 text-sm shadow-sm">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <p className="flex items-center gap-2 text-base font-semibold">
-          <AccountIcon className="size-4 text-neutral-500" />
-          {help.account.name}
-          <ArrowRight className="size-4 text-neutral-400" />
-          <BmIcon className="size-4 text-neutral-500" />
-          {help.bm.name}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 lg:flex-nowrap">
+        <p className="flex min-w-0 items-center gap-2 text-base font-semibold">
+          <AccountIcon className="size-4 shrink-0 text-neutral-500" />
+          <span className="truncate">{help.account.name}</span>
+          <ArrowRight className="size-4 shrink-0 text-neutral-400" />
+          <BmIcon className="size-4 shrink-0 text-neutral-500" />
+          <span className="truncate">{help.bm.name}</span>
         </p>
         {/* who holds the account decides where a request is accepted */}
         {help.ownerBm ? (
-          <span data-owner="bm" className="rounded-full border border-neutral-300 px-2.5 py-0.5 text-xs font-medium text-neutral-600">
+          <span data-owner="bm" className="shrink-0 rounded-full border border-neutral-300 px-2.5 py-0.5 text-xs font-medium whitespace-nowrap text-neutral-600">
             Owned by the BM {help.ownerBm.name}
           </span>
         ) : (
-          <span data-owner="personal" className="rounded-full border border-amber-400 px-2.5 py-0.5 text-xs font-medium text-amber-700">
-            Personal ad account{help.ownerProfile ? ` of ${help.ownerProfile.name}` : ''}
+          <span data-owner="personal" className="shrink-0 rounded-full border border-amber-400 px-2.5 py-0.5 text-xs font-medium whitespace-nowrap text-amber-700">
+            Personal ad account
           </span>
         )}
         <span className="flex-1" />
         {/* the two ways, as tabs in their own colour */}
-        <div role="tablist" aria-label="How to share it" className="flex flex-wrap gap-1.5">
+        <div role="tablist" aria-label="How to share it" className="flex shrink-0 flex-wrap gap-1.5 lg:flex-nowrap">
           {help.ways.map((way) => {
             const look = WAY[way.kind]
             const active = way === chosen
@@ -1192,7 +1192,7 @@ function ShareBox({ help, copied, onCopy, onClose, onChanged }: { help: ShareHel
                   // the chosen way's link replaces the other on the clipboard, so a paste cannot open the wrong screen
                   onCopy(way.link)
                 }}
-                className={`inline-flex items-center gap-2 rounded-full border-[1.5px] px-3.5 py-1.5 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
+                className={`inline-flex items-center gap-2 rounded-full border-[1.5px] px-3.5 py-1.5 text-sm font-semibold whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
                   active ? `border-transparent text-white ${look.button}` : `border-neutral-300 bg-white hover:border-neutral-400 ${look.ink}`
                 }`}
               >
@@ -1234,19 +1234,22 @@ function ShareSteps({ way, help, copied, onCopy }: { way: ShareWay; help: ShareH
   const look = WAY[way.kind]
   const on = copied === way.link
   // the profiles that can do a step, one under the other
-  const people = (profiles: Item[], fallback: string) =>
+  const people = (profiles: Item[], fallback: string, caption?: string) =>
     profiles.length ? (
       <span className="flex flex-col items-start gap-1">
-        {profiles.slice(0, 3).map((profile) => (
+        {profiles.slice(0, 2).map((profile) => (
           <span key={profile.id} className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-neutral-300 py-0.5 pr-2.5 pl-1.5 text-xs font-semibold">
             <User className="size-3.5 shrink-0 text-neutral-500" />
             <span className="truncate">{profile.name}</span>
           </span>
         ))}
-        {profiles.length > 1 && <span className="text-[11px] text-neutral-500">any one of them</span>}
+        <span className="text-[11px] text-neutral-500">{caption ?? (profiles.length > 1 ? 'either one' : '')}</span>
       </span>
     ) : (
-      <span className="text-xs font-semibold text-amber-700">{fallback}</span>
+      <span className="block text-xs font-semibold text-amber-700">
+        {fallback}
+        {caption && <span className="block font-normal text-neutral-500">{caption}</span>}
+      </span>
     )
   const mark = (Icon: typeof User) => (
     <span className={`inline-flex size-9 items-center justify-center rounded-xl border-[1.5px] ${look.edge} ${look.ink}`}>
@@ -1313,8 +1316,7 @@ function ShareSteps({ way, help, copied, onCopy }: { way: ShareWay; help: ShareH
         <>
           <span className="block text-xs text-neutral-500">Done at once: the owner is the one giving it</span>
           {way.review && (
-            <span className="mt-1.5 block">
-              <span className="mb-1 block text-[11px] text-neutral-400">Only if Facebook asks for a second admin:</span>
+            <span className="mt-1 block" title="Only needed if Facebook asks for a second admin of the owner to approve">
               {small(way.review, 'Copy review link', 'Review link copied')}
             </span>
           )}
@@ -1328,16 +1330,15 @@ function ShareSteps({ way, help, copied, onCopy }: { way: ShareWay; help: ShareH
       title: 'Accept it as',
       body: (
         <>
-          {people(way.accept.openAs, way.accept.at ? `an admin of ${way.accept.at.name}` : 'the profile that owns the account')}
-          <span className="mt-1 block text-xs text-neutral-500">{way.accept.at ? `in ${way.accept.at.name}’s requests` : 'in the ad account’s settings, or under the bell in Ads Manager'}</span>
-          {way.accept.link && <span className="mt-1.5 block">{small(way.accept.link, 'Copy accept link', 'Accept link copied')}</span>}
+          {people(way.accept.openAs, way.accept.at ? `an admin of ${way.accept.at.name}` : 'the profile that owns the account', way.accept.at ? `in ${way.accept.at.name}’s requests` : 'in the ad account’s settings')}
+          {way.accept.link && <span className="mt-1 block">{small(way.accept.link, 'Copy accept link', 'Accept link copied')}</span>}
         </>
       ),
     })
   }
   return (
     // five equal columns and one height, the same for both ways; narrower screens stack them
-    <ol data-way={way.kind} data-on={on} className="mt-4 grid grid-cols-2 gap-x-3 gap-y-5 sm:grid-cols-3 lg:min-h-[15.5rem] lg:grid-cols-5">
+    <ol data-way={way.kind} data-on={on} className="mt-4 grid grid-cols-2 gap-x-3 gap-y-5 sm:grid-cols-3 lg:min-h-[12.5rem] lg:grid-cols-5">
       {tiles.map((tile, index) => (
         <li key={tile.title}>
           <div className="flex items-center gap-2">
