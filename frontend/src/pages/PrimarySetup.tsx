@@ -57,10 +57,22 @@ const TEXT: Record<Tone, string> = { green: 'text-emerald-700', amber: 'text-amb
 const ROW_LABEL = 'pt-2.5 text-[11px] font-bold tracking-wider whitespace-nowrap text-neutral-500 uppercase'
 
 interface SyncState {
+  // profiles synced, of how many
   total: number
+  synced: number
+  // the step running now, and where it is in the whole run (system users first, then profiles)
   current?: string
-  done: number
+  step: number
+  steps: number
+  // assets newly given to the businesses' system users
+  given: number
   failed: string[]
+}
+interface AssignResult {
+  result: string
+  message: string
+  assigned: number
+  failed: { kind: string; name: string; message: string }[]
 }
 interface SyncCounts {
   errors: number
@@ -261,29 +273,52 @@ export function PrimarySetup() {
     }
   }
 
-  // The same sync Infrastructure runs (POST /facebook/profiles/:id/sync), only for the profiles of this setup.
-  // It writes the database, so Infrastructure and every other screen show the result too.
+  // Two steps, for this setup only (Jay, 2026-12-24).
+  // 1. Each business that has a system user gives it access to every ad account, page and pixel the business
+  //    holds (POST /facebook/business-managers/:id/system-user/assign: only adds what is missing).
+  // 2. The same sync Infrastructure runs (POST /facebook/profiles/:id/sync) for the setup's profiles.
+  // The sync writes the database, so Infrastructure and every other screen show the result too.
   async function runSync() {
     if (!r || syncing.current) return
+    const bms = r.allBms.filter((bm) => !isDown(bm) && text(bm.record, 'System User ID'))
     const profiles = r.allProfiles.filter((profile) => profile.record.fields.hasToken && !isDeadProfile(profile))
     syncing.current = true
     const failed: string[] = []
+    const steps = bms.length + profiles.length
+    let given = 0
+    let synced = 0
+    const stop = (err: unknown) => {
+      if (!(err instanceof ApiError && err.status === 401)) return false
+      syncing.current = false
+      expire()
+      return true
+    }
+    for (const [index, bm] of bms.entries()) {
+      setSync({ total: profiles.length, synced, current: `${bm.name} system user`, step: index, steps, given, failed: [...failed] })
+      try {
+        const res = await api<AssignResult>(`/facebook/business-managers/${bm.id}/system-user/assign`, { method: 'POST' })
+        given += res.assigned
+        if (res.result === 'no_admin_profile') failed.push(`${bm.name}: no admin profile with a token, so its system user was left as it is`)
+        else if (res.result !== 'success') failed.push(`${bm.name} system user: ${res.message}`)
+        else if (res.failed.length) failed.push(`${bm.name} system user: ${res.failed.length} could not be added (${res.failed[0].name}: ${res.failed[0].message})`)
+      } catch (err) {
+        if (stop(err)) return
+        failed.push(`${bm.name} system user: ${(err as Error).message}`)
+      }
+    }
     for (const [index, profile] of profiles.entries()) {
-      setSync({ total: profiles.length, current: profile.name, done: index, failed: [...failed] })
+      setSync({ total: profiles.length, synced, current: profile.name, step: bms.length + index, steps, given, failed: [...failed] })
       try {
         const { counts } = await api<{ counts: SyncCounts }>(`/facebook/profiles/${profile.id}/sync`, { method: 'POST' })
         if (counts.errors) failed.push(`${profile.name}: some of it could not be read`)
+        else synced++
       } catch (err) {
-        if (err instanceof ApiError && err.status === 401) {
-          syncing.current = false
-          expire()
-          return
-        }
+        if (stop(err)) return
         failed.push(`${profile.name}: ${(err as Error).message}`)
       }
     }
     syncing.current = false
-    setSync({ total: profiles.length, done: profiles.length, failed })
+    setSync({ total: profiles.length, synced, step: steps, steps, given, failed })
     reload()
   }
 
@@ -400,7 +435,7 @@ export function PrimarySetup() {
           <Tip label={lastSyncs.length ? `Last synced ${when(lastSyncs[0])}` : 'Not synced yet'}>
             <button onClick={runSync} disabled={isSyncing || !syncable.length} className={button.primary}>
               <RefreshCcw className={`size-4 ${isSyncing ? 'animate-spin' : ''}`} />
-              {isSyncing ? `${sync.done + 1} of ${sync.total}` : 'Sync'}
+              {isSyncing ? `${sync.step + 1} of ${sync.steps}` : 'Sync'}
             </button>
           </Tip>
         </div>
@@ -413,7 +448,9 @@ export function PrimarySetup() {
       )}
       {sync && !isSyncing && (
         <p role="status" className={`mt-3 flex items-center gap-2 text-sm ${sync.failed.length ? 'text-amber-700' : 'text-emerald-700'}`}>
-          {sync.failed.length ? `Synced ${sync.total - sync.failed.length} of ${sync.total}. ${sync.failed.join(' · ')}` : `Synced ${sync.total} of ${sync.total}`}
+          {`Synced ${sync.synced} of ${sync.total}`}
+          {sync.given > 0 && ` · system users given ${sync.given} more`}
+          {sync.failed.length > 0 && `. ${sync.failed.join(' · ')}`}
           <button onClick={() => setSync(undefined)} aria-label="Close" className="inline-flex size-5 items-center justify-center rounded text-neutral-500 hover:bg-neutral-100">
             <X className="size-3.5" />
           </button>

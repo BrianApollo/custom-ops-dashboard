@@ -1,3 +1,4 @@
+import { assignToSystemUser } from './assign'
 import { markProfileCheck } from './sync'
 import { Router } from 'express'
 import { currentUser } from '../auth/session'
@@ -270,6 +271,25 @@ tokensRouter.put('/business-managers/:id/system-user-token', async (req, res) =>
 
 // Creates (or finds) the business manager's system user and a token for it.
 // The outcomes an admin has to act on come back as a `result`, not as an error.
+// A linked profile with a token that Facebook says is an admin of the business: the only kind of login that
+// may create a system user or hand it assets (the system user's own token may not assign to itself).
+async function adminClient(bmRecordId: string, fbBmId: string) {
+  const profiles = await rows(
+    sql(
+      `SELECT p.permanent_token AS token FROM profile_business_managers j JOIN profiles p ON p.id = j.profile_id
+       WHERE j.business_manager_id = ? AND p.permanent_token IS NOT NULL AND p.permanent_token != ''
+       ORDER BY j.position_in_business_manager`,
+      bmRecordId,
+    ),
+  )
+  for (const profile of profiles) {
+    const client = new FacebookClient(profile.token as string)
+    const businesses = await client.list('me/businesses', { fields: 'id,permitted_roles', limit: 100 }).catch(() => [])
+    if (businesses.some((b) => b.id === fbBmId && (b.permitted_roles ?? []).includes('ADMIN'))) return client
+  }
+  return undefined
+}
+
 tokensRouter.post('/business-managers/:id/system-user-token/generate', async (req, res) => {
   const [bm] = await rows(sql('SELECT bm_id, bm_name, system_user_id FROM business_managers WHERE id = ?', req.params.id))
   if (!bm) throw notFound(`Business Manager ${req.params.id}`)
@@ -277,23 +297,7 @@ tokensRouter.post('/business-managers/:id/system-user-token/generate', async (re
     res.json({ result, systemUserId, systemUserName, message })
 
   // 1. a linked profile that is an admin of this business manager
-  const profiles = await rows(
-    sql(
-      `SELECT p.permanent_token AS token FROM profile_business_managers j JOIN profiles p ON p.id = j.profile_id
-       WHERE j.business_manager_id = ? AND p.permanent_token IS NOT NULL AND p.permanent_token != ''
-       ORDER BY j.position_in_business_manager`,
-      req.params.id,
-    ),
-  )
-  let admin: FacebookClient | undefined
-  for (const profile of profiles) {
-    const client = new FacebookClient(profile.token as string)
-    const businesses = await client.list('me/businesses', { fields: 'id,permitted_roles', limit: 100 }).catch(() => [])
-    if (businesses.some((b) => b.id === bm.bm_id && (b.permitted_roles ?? []).includes('ADMIN'))) {
-      admin = client
-      break
-    }
-  }
+  const admin = await adminClient(req.params.id, bm.bm_id as string)
   if (!admin) return done('no_admin_profile', 'No linked profile with a token is an admin of this Business Manager.')
 
   try {
@@ -345,4 +349,35 @@ tokensRouter.post('/business-managers/:id/system-user-token/generate', async (re
   } catch (error) {
     done('error', (error as Error).message)
   }
+})
+
+// Gives the business's system user access to every ad account, page and pixel the business holds (its own and
+// the ones shared with it). Only adds access; nothing is removed, and no ownership is claimed. Sent as a
+// linked admin profile, because a system user cannot assign to itself. `dryRun` only reports what it would do.
+tokensRouter.post('/business-managers/:id/system-user/assign', async (req, res) => {
+  const [bm] = await rows(sql('SELECT bm_id, bm_name, system_user_id FROM business_managers WHERE id = ?', req.params.id))
+  if (!bm) throw notFound(`Business Manager ${req.params.id}`)
+  const dryRun = req.body?.dryRun === true
+  const failed: { kind: string; name: string; message: string }[] = []
+  const done = (result: string, message: string, assigned = 0, already = 0) => res.json({ result, message, assigned, already, failed, dryRun })
+
+  const systemUserId = bm.system_user_id as string | null
+  if (!systemUserId) return done('no_system_user', 'This Business Manager has no system user yet.')
+  const admin = await adminClient(req.params.id, bm.bm_id as string)
+  if (!admin) return done('no_admin_profile', 'No linked profile with a token is an admin of this Business Manager.')
+
+  let assigned = 0
+  let already = 0
+  try {
+    const outcome = await assignToSystemUser(admin, bm.bm_id as string, systemUserId, dryRun)
+    assigned = outcome.assigned
+    already = outcome.already
+    failed.push(...outcome.failed)
+  } catch (error) {
+    return done('error', (error as Error).message, assigned, already)
+  }
+  if (!dryRun && assigned) {
+    await auditStatement(nowIso(), currentUser(res).id, 'facebook_system_user_assign', 'business_managers', req.params.id).run()
+  }
+  done('success', dryRun ? `Would add ${assigned}; ${already} already there.` : `Added ${assigned}; ${already} already there.`, assigned, already)
 })
