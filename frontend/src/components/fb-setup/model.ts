@@ -330,6 +330,8 @@ export function shareHelp(data: Data, r: Resolved, account: Item, bm: Item): Sha
       .sort((a, b) => Number(inSetup.has(b.id)) - Number(inSetup.has(a.id)) || Number(roleIn(b, business) === 'admin') - Number(roleIn(a, business) === 'admin') || a.name.localeCompare(b.name))
   const owner = ownerOf(data, account)
   const ownerAdmins = owner?.fbId ? adminsOf(owner) : []
+  const plain = (name: string) => name.toLowerCase().replace(/[^a-z0-9 ]/g, '').trim()
+  const personalOwner = owner ? undefined : data.profiles.find((profile) => plain(profile.name).length > 3 && plain(account.name).includes(plain(profile.name)))
   // what follows # is not sent to Facebook: it only keeps the id to paste in sight, in the address bar
   const ways: ShareWay[] = [
     {
@@ -338,7 +340,12 @@ export function shareHelp(data: Data, r: Resolved, account: Item, bm: Item): Sha
       openAs: adminsOf(bm),
       link: `${SETTINGS}/ad_accounts?business_id=${bm.fbId}#request-${account.fbId}`,
       paste: account.fbId,
-      accept: owner?.fbId ? { at: owner, openAs: ownerAdmins, link: `${SETTINGS}/requests?business_id=${owner.fbId}` } : { openAs: [] },
+      accept: owner?.fbId
+        ? { at: owner, openAs: ownerAdmins, link: `${SETTINGS}/requests?business_id=${owner.fbId}` }
+        : // A personal ad account has no business: the request waits on the account itself and the profile that
+          // owns it accepts (seen 2026-12-24: Caden Dugue's account showed KF BM 01 as CLIENT_RESPONSE_PENDING).
+          // The owner is not stored, so it is the profile the account is named after, when there is one.
+          { openAs: personalOwner ? [personalOwner] : [], link: `https://adsmanager.facebook.com/adsmanager/manage/ad_account_settings/ad_account_setup?act=${account.fbId}` },
     },
   ]
   if (owner?.fbId && ownerAdmins.length) {
