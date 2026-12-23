@@ -828,7 +828,7 @@ function Grid({ title, rows, groups, waiting, onWait }: { title: string; rows: I
   const shown = groups.filter((group) => group.columns.length)
   // the first column of every group after the first carries the dividing line
   const columns = shown.flatMap((group, g) => group.columns.map((column, c) => ({ group, column, divide: g > 0 && c === 0 })))
-  const LINE = 'border-l-2 border-l-blue-600'
+  const LINE = 'border-l-2 border-l-neutral-300'
   const GONE = 'text-red-600 line-through'
   return (
     <div className="mt-4 w-fit max-w-full overflow-x-auto rounded-xl border border-neutral-200 first:mt-0">
