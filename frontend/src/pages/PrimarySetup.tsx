@@ -1,4 +1,4 @@
-import { ArrowLeftRight, ArrowRight, BadgeCheck, Check, CheckCheck, ChevronDown, ClipboardPaste, Clock, Copy, FilePlus2, Handshake, Lightbulb, Link2, Plus, RefreshCcw, ShieldCheck, Star, Trash2, User, UserPlus, X } from 'lucide-react'
+import { ArrowLeftRight, ArrowRight, BadgeCheck, Check, CheckCheck, ChevronDown, ClipboardPaste, Clock, Copy, FilePlus2, Handshake, Lightbulb, Link2, Plus, RefreshCcw, Send, ShieldCheck, Star, Trash2, User, UserPlus, X } from 'lucide-react'
 import { Popover } from 'radix-ui'
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useAuth } from '../auth'
@@ -1018,6 +1018,35 @@ function LevelTable({ r, data, n, level, onChanged }: { r: Resolved; data: Data;
       setCopied('')
     }
   }
+  // A pixel onto an ad account, or a page to a profile: these the dashboard really sends to Facebook.
+  // The answer says what happened in Facebook's own terms; when it is done the cross becomes a tick.
+  const { expire } = useAuth()
+  const [busy, setBusy] = useState('')
+  const [told, setTold] = useState<{ tone: 'good' | 'wait' | 'bad'; title: string; text: string; link?: string }>()
+  async function act(row: Item, column: Item, kind: Kind) {
+    setBusy(`${row.id}|${column.id}`)
+    setTold(undefined)
+    const title = `${column.name} → ${row.name}:`
+    try {
+      // the setup's own businesses first, when there is a choice of business to do it through
+      const bmIds = r.allBms.map((bm) => bm.id)
+      const answer =
+        kind === 'pixel'
+          ? await api<AssetShare>('/facebook/pixels/share', { method: 'POST', body: { pixelId: column.id, adAccountId: row.id, bmIds } })
+          : await api<AssetShare>('/facebook/pages/share', { method: 'POST', body: { pageId: column.id, profileId: row.id, bmIds } })
+      setTold({
+        tone: answer.state === 'connected' ? 'good' : answer.state === 'pending' ? 'wait' : 'bad',
+        title,
+        text: answer.detail,
+        link: answer.acceptIn ? `https://business.facebook.com/latest/settings/requests/?business_id=${answer.acceptIn.fbId}` : undefined,
+      })
+      if (answer.state === 'connected') onChanged()
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) expire()
+      else setTold({ tone: 'bad', title, text: (err as Error).message })
+    }
+    setBusy('')
+  }
   const share = (next: ShareHelp) => {
     setHelp(next)
     // option 1's link is on the clipboard straight away; the other tab copies its own
@@ -1059,6 +1088,23 @@ function LevelTable({ r, data, n, level, onChanged }: { r: Resolved; data: Data;
             }
           />
         )}
+        {told && (
+          <div role="status" data-told={told.tone} className={`mb-3 flex w-0 min-w-full flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border-[1.5px] px-3.5 py-2.5 text-sm ${TOLD[told.tone]}`}>
+            {told.tone === 'good' ? <Check className="size-4 shrink-0" strokeWidth={3} /> : told.tone === 'wait' ? <Clock className="size-4 shrink-0" /> : <X className="size-4 shrink-0" strokeWidth={3} />}
+            <span className="min-w-0 flex-1 text-neutral-900">
+              <b className="font-semibold">{told.title}</b> {told.text}
+            </span>
+            {told.link && (
+              <button onClick={() => copy(told.link!)} className="inline-flex items-center gap-1 rounded-full border border-neutral-300 bg-white px-2 py-0.5 text-xs font-medium text-neutral-700 hover:border-blue-600 hover:text-blue-700">
+                <Link2 className="size-3.5" />
+                {copied === told.link ? 'Accept link copied' : 'Copy accept link'}
+              </button>
+            )}
+            <button onClick={() => setTold(undefined)} aria-label="Close" className="inline-flex size-6 items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-100">
+              <X className="size-3.5" />
+            </button>
+          </div>
+        )}
         {n !== 1 && help && <ShareBox key={`${help.item.id}${help.bm.id}`} help={help} copied={copied} onCopy={copy} onClose={() => setHelp(undefined)} onChanged={onChanged} />}
         {n === 1 && (
           <Grid
@@ -1088,6 +1134,8 @@ function LevelTable({ r, data, n, level, onChanged }: { r: Resolved; data: Data;
             spare={spare}
             rows={r.allProfiles}
             onShare={share}
+            onAct={act}
+            busy={busy}
             groups={[
               {
                 kind: 'bm',
@@ -1099,7 +1147,8 @@ function LevelTable({ r, data, n, level, onChanged }: { r: Resolved; data: Data;
                   return role === 'admin' ? { ok: true, label: 'Admin' } : role === 'employee' ? { ok: true, label: 'Employee', tone: 'amber' as Tone } : { ok: true }
                 },
               },
-              { kind: 'page', columns: r.pages, cell: (profile, page) => ({ ok: profileHasPage(profile, page) }) },
+              // a page can really be assigned from here, when a business the profile is in holds it
+              { kind: 'page', columns: r.pages, cell: (profile, page) => (profileHasPage(profile, page) ? { ok: true } : { ok: false, act: !isDown(profile) }) },
             ]}
           />
         )}
@@ -1109,6 +1158,8 @@ function LevelTable({ r, data, n, level, onChanged }: { r: Resolved; data: Data;
             spare={spare}
             rows={r.allAccounts}
             onShare={share}
+            onAct={act}
+            busy={busy}
             groups={[
               {
                 kind: 'bm',
@@ -1116,7 +1167,8 @@ function LevelTable({ r, data, n, level, onChanged }: { r: Resolved; data: Data;
                 // a missing share comes with the link and steps to do it by hand; dead assets get none
                 cell: (account, bm) => (bmHasAccount(bm, account) ? { ok: true } : { ok: false, share: isDown(account) || isDown(bm) ? undefined : shareHelp(data, r, account, bm) }),
               },
-              { kind: 'pixel', columns: r.pixels, cell: (account, pixel) => ({ ok: accountHasPixel(account, pixel) }) },
+              // a pixel can really be attached from here
+              { kind: 'pixel', columns: r.pixels, cell: (account, pixel) => (accountHasPixel(account, pixel) ? { ok: true } : { ok: false, act: !isDown(account) }) },
             ]}
           />
         )}
@@ -1152,6 +1204,8 @@ interface Cell {
   share?: ShareHelp
   // a reach cross with more than one way out: the cross then offers the options
   options?: boolean
+  // a share our app may really send (a pixel onto an ad account, a page to a profile): the cross gets a Share button
+  act?: boolean
 }
 
 // The two ways wear their own colour, so staff can tell at a glance which one they are following
@@ -1161,6 +1215,14 @@ const WAY = {
   request: { title: 'Request it', ink: 'text-violet-700', dot: 'bg-violet-600', edge: 'border-violet-600', button: 'bg-violet-700 hover:bg-violet-800' },
   invite: { title: 'Invite', ink: 'text-blue-700', dot: 'bg-blue-600', edge: 'border-blue-600', button: 'bg-blue-700 hover:bg-blue-800' },
 } as const
+
+// what the server says after really sending a share
+interface AssetShare {
+  state: 'connected' | 'pending' | 'failed' | 'unknown'
+  detail: string
+  acceptIn?: { id: string; fbId: string; name: string }
+}
+const TOLD = { good: 'border-emerald-500 text-emerald-700', wait: 'border-violet-500 text-violet-700', bad: 'border-red-400 text-red-600' }
 
 interface ShareCheck {
   state: 'connected' | 'pending' | 'none' | 'unknown'
@@ -1511,6 +1573,8 @@ function Grid({
   spare,
   onShare,
   onOptions,
+  onAct,
+  busy,
 }: {
   title: string
   rows: Item[]
@@ -1518,6 +1582,9 @@ function Grid({
   spare?: Set<string>
   onShare?: (share: ShareHelp) => void
   onOptions?: (row: Item, column: Item) => void
+  // really sends the share to Facebook; `busy` is the "<row id>|<column id>" being sent now
+  onAct?: (row: Item, column: Item, kind: Kind) => void
+  busy?: string
 }) {
   const waitingMap = useContext(Waiting).map
   const shown = groups.filter((group) => group.columns.length)
@@ -1616,6 +1683,17 @@ function Grid({
                           >
                             <Lightbulb className="size-3.5" />
                             Options
+                          </button>
+                        )}
+                        {cell.act && onAct && (
+                          <button
+                            onClick={() => onAct(row, column, group.kind)}
+                            disabled={!!busy}
+                            aria-label={`Share ${column.name} with ${row.name}`}
+                            className="inline-flex items-center gap-1 rounded-full bg-blue-700 px-2.5 py-0.5 text-xs font-semibold text-white hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:opacity-60"
+                          >
+                            {busy === `${row.id}|${column.id}` ? <RefreshCcw className="size-3.5 animate-spin" /> : <Send className="size-3.5" />}
+                            {busy === `${row.id}|${column.id}` ? 'Sharing' : 'Share'}
                           </button>
                         )}
                       </span>

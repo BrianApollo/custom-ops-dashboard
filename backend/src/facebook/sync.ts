@@ -9,7 +9,9 @@ import { notFound } from '../lib/errors'
 import { FacebookClient, type FbObject } from '../lib/facebook'
 import { recordId } from '../lib/ids'
 import { withCredential } from './credentials'
+import { sharePage, sharePixel, type Bm } from './assets'
 import { checkMember, checkShare } from './shares'
+import { adminClient } from './tokens'
 
 export const syncRouter = Router()
 
@@ -448,4 +450,83 @@ syncRouter.post('/members/check', async (req, res) => {
     ])
   }
   res.json({ state: result.state, calls: result.calls, detail: result.detail })
+})
+
+// a business as the share functions want it, and an admin login for it (asked once per business per request)
+const asBm = (row: Record<string, unknown>): Bm => ({ id: String(row.id), fbId: String(row.bm_id), name: String(row.bm_name ?? row.bm_id) })
+function admins() {
+  const found = new Map<string, Promise<FacebookClient | undefined>>()
+  return (bm: Bm) => {
+    if (!found.has(bm.id)) found.set(bm.id, adminClient(bm.id, bm.fbId))
+    return found.get(bm.id)!
+  }
+}
+
+// A pixel onto an ad account, really sent to Facebook (it is a share our app may make). `bmIds` is the page's
+// order of preference among the account's businesses (the setup's own first). `dryRun` only says what it would do.
+syncRouter.post('/pixels/share', async (req, res) => {
+  const { pixelId, adAccountId } = req.body ?? {}
+  const prefer = Array.isArray(req.body?.bmIds) ? (req.body.bmIds as unknown[]).map(String) : []
+  const [pixel] = await rows(sql('SELECT pixel_id, owner_bm_id FROM pixels WHERE id = ?', String(pixelId)))
+  if (!pixel) throw notFound(`Pixel ${pixelId}`)
+  const [account] = await rows(sql('SELECT ad_acc_id, owner_bm_id FROM ad_accounts WHERE id = ?', String(adAccountId)))
+  if (!account) throw notFound(`Ad account ${adAccountId}`)
+  const [owner] = pixel.owner_bm_id ? await rows(sql('SELECT id, bm_id, bm_name FROM business_managers WHERE id = ?', pixel.owner_bm_id)) : []
+  const bms = (
+    await rows(
+      sql(
+        `SELECT b.id, b.bm_id, b.bm_name FROM business_managers b
+         WHERE (b.id = ?1 OR b.id IN (SELECT business_manager_id FROM business_manager_ad_accounts WHERE ad_account_id = ?2))
+           AND coalesce(b.manual_status, '') != 'Dead' AND b.bm_id IS NOT NULL`,
+        account.owner_bm_id ?? '',
+        String(adAccountId),
+      ),
+    )
+  ).map(asBm)
+  const rank = (bm: Bm) => (prefer.includes(bm.id) ? prefer.indexOf(bm.id) : prefer.length)
+  bms.sort((a, b) => rank(a) - rank(b))
+  const result = await sharePixel(admins(), String(pixel.pixel_id), owner ? asBm(owner) : undefined, String(account.ad_acc_id), bms, req.body?.dryRun === true)
+  if (result.state === 'connected' && req.body?.dryRun !== true) {
+    await batch([
+      appendLinkStatement(ACCOUNT_PIXELS, String(adAccountId), [String(pixelId)]),
+      auditStatement(nowIso(), currentUser(res).id, 'facebook_pixel_share', 'ad_accounts', String(adAccountId)),
+    ])
+  }
+  res.json(result)
+})
+
+// A page to a profile, really sent to Facebook: assigned inside a business that holds the page and that the
+// profile is already in.
+syncRouter.post('/pages/share', async (req, res) => {
+  const { pageId, profileId } = req.body ?? {}
+  const prefer = Array.isArray(req.body?.bmIds) ? (req.body.bmIds as unknown[]).map(String) : []
+  const [page] = await rows(sql('SELECT page_id FROM pages WHERE id = ?', String(pageId)))
+  if (!page) throw notFound(`Page ${pageId}`)
+  const [profile] = await rows(sql('SELECT profile_name, profile_email, profile_id FROM profiles WHERE id = ?', String(profileId)))
+  if (!profile) throw notFound(`Profile ${profileId}`)
+  const bms = (
+    await rows(
+      sql(
+        `SELECT b.id, b.bm_id, b.bm_name FROM profile_business_managers j JOIN business_managers b ON b.id = j.business_manager_id
+         WHERE j.profile_id = ? AND coalesce(b.manual_status, '') != 'Dead' AND b.bm_id IS NOT NULL`,
+        String(profileId),
+      ),
+    )
+  ).map(asBm)
+  const rank = (bm: Bm) => (prefer.includes(bm.id) ? prefer.indexOf(bm.id) : prefer.length)
+  bms.sort((a, b) => rank(a) - rank(b))
+  const result = await sharePage(
+    admins(),
+    String(page.page_id),
+    { name: String(profile.profile_name ?? ''), email: String(profile.profile_email ?? ''), fbId: String(profile.profile_id ?? '') },
+    bms,
+    req.body?.dryRun === true,
+  )
+  if (result.state === 'connected' && req.body?.dryRun !== true) {
+    await batch([
+      appendLinkStatement(PAGE_PROFILES, String(pageId), [String(profileId)]),
+      auditStatement(nowIso(), currentUser(res).id, 'facebook_page_share', 'pages', String(pageId)),
+    ])
+  }
+  res.json(result)
 })

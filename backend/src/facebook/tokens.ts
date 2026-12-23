@@ -273,7 +273,7 @@ tokensRouter.put('/business-managers/:id/system-user-token', async (req, res) =>
 // The outcomes an admin has to act on come back as a `result`, not as an error.
 // A linked profile with a token that Facebook says is an admin of the business: the only kind of login that
 // may create a system user or hand it assets (the system user's own token may not assign to itself).
-async function adminClient(bmRecordId: string, fbBmId: string) {
+export async function adminClient(bmRecordId: string, fbBmId: string) {
   const profiles = await rows(
     sql(
       `SELECT p.permanent_token AS token FROM profile_business_managers j JOIN profiles p ON p.id = j.profile_id
