@@ -24,7 +24,6 @@ import {
   shareHelp,
   SLOT_KEYS,
   SLOT_PLAN,
-  stageOf,
   todos,
   waysIn,
   type Level,
@@ -53,6 +52,7 @@ import {
   type Tone,
   type Tool,
 } from '../components/infrastructure/model'
+import { Spend } from '../components/fb-setup/parts'
 import { ROLE_SAYS, RoleMark } from '../components/infrastructure/RoleMark'
 import { button, Combobox, Tip } from '../components/ui'
 import { useRecords } from '../data'
@@ -608,27 +608,6 @@ function Burst() {
         <span key={index} className={`absolute top-1/2 left-1/2 size-1.5 rounded-full ${INK[index % INK.length]} animate-burst`} style={{ '--turn': `${index * 36}deg` } as CSSProperties} />
       ))}
     </span>
-  )
-}
-
-// How far along an ad account is, as three bars: none lit = never ran, one or two = page likes, three = in real use
-function Spend({ account }: { account: Item }) {
-  const stage = stageOf(account)
-  const money = new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    maximumFractionDigits: stage.spent < 100 ? 2 : 0,
-  }).format(stage.spent)
-  const label = `${stage.label} · ${money} spent`
-  const lit = stage.step === 3 ? 'fill-emerald-600' : 'fill-amber-500'
-  return (
-    <Tip label={label}>
-      <svg viewBox="0 0 14 14" className="size-3.5 shrink-0" role="img" aria-label={label} data-stage={stage.step}>
-        {[0, 1, 2].map((bar) => (
-          <rect key={bar} x={bar * 5} y={9 - bar * 4} width="3.5" height={5 + bar * 4} rx="1" className={bar < stage.step ? lit : 'fill-neutral-200'} />
-        ))}
-      </svg>
-    </Tip>
   )
 }
 
