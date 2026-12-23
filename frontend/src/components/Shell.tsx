@@ -29,7 +29,7 @@ const NAV: { to: string; label: string; icon: LucideIcon; group?: string }[] = [
   { to: '/manage', label: 'Manage', icon: SlidersHorizontal },
   { to: '/schedules', label: 'Schedules', icon: Clock },
   { to: '/rules', label: 'Rules', icon: Gavel },
-  { to: '/primary-setup', label: 'Primary Setup', icon: LayoutGrid, group: 'FB assets' },
+  { to: '/setups', label: 'Setups', icon: LayoutGrid, group: 'FB assets' },
   { to: '/infrastructure', label: 'Infrastructure', icon: Network, group: 'FB assets' },
   { to: '/profile-hub', label: 'Profile Hub', icon: IdCard, group: 'FB assets' },
   { to: '/emails', label: 'Emails', icon: Mail, group: 'FB assets' },

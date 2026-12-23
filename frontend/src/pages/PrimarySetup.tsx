@@ -333,7 +333,7 @@ export function PrimarySetup() {
   if (!current) {
     return (
       <div className="mx-auto max-w-md px-4 py-16 text-center">
-        <h1 className="text-2xl font-semibold tracking-tight">Primary Setup</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">Setups</h1>
         <p className="mt-2 text-sm text-neutral-600">One setup per product: its profiles, Business Managers and ad accounts.</p>
         <button onClick={createSetup} className={`${button.primary} mt-5`}>
           <Plus className="size-4" />

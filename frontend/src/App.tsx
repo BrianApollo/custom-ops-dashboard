@@ -45,7 +45,9 @@ function Dashboard() {
           <Route path="schedules" element={<Schedules />} />
           <Route path="campaigns/:id" element={<CampaignView />} />
           <Route path="rules" element={<Rules />} />
-          <Route path="primary-setup" element={<PrimarySetup />} />
+          <Route path="setups" element={<PrimarySetup />} />
+          {/* the page was called Primary Setup until 2026-12-24; old links still land on it */}
+          <Route path="primary-setup" element={<Navigate to="/setups" replace />} />
           <Route path="infrastructure" element={<Infrastructure />} />
           <Route path="profile-hub" element={<ProfileHub />} />
           <Route path="emails" element={<Emails />} />
