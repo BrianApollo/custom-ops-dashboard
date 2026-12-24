@@ -39,6 +39,53 @@ function CopyValue({ value, shown, label, copied, onCopy }: { value: string; sho
   )
 }
 
+// A free note per card (Jay, 2026-12-24: "sometimes the staff use 1 card for the whole bm"). Saved when the
+// field is left or Enter is pressed, through the ordinary data API.
+function Note({ card, onError, onSaved }: { card: ApiRecord; onError: (message: string) => void; onSaved: () => void }) {
+  const stored = text(card, 'Notes')
+  const [value, setValue] = useState(stored)
+  const [state, setState] = useState<'idle' | 'saving' | 'saved'>('idle')
+  // what the server holds changed under us (a reload) and nothing is being typed: show it
+  const [seen, setSeen] = useState(stored)
+  if (stored !== seen) {
+    setSeen(stored)
+    if (state !== 'saving') setValue(stored)
+  }
+
+  async function save() {
+    const next = value.trim()
+    if (next === stored.trim()) return setValue(next)
+    setState('saving')
+    try {
+      await api(`/data/cards/${card.id}`, { method: 'PATCH', body: { fields: { Notes: next } } })
+      setState('saved')
+      onSaved()
+      window.setTimeout(() => setState((now) => (now === 'saved' ? 'idle' : now)), 1500)
+    } catch (err) {
+      setState('idle')
+      onError(`${text(card, 'Name')}: the note was not saved (${(err as Error).message})`)
+    }
+  }
+
+  return (
+    <span className="flex items-center gap-1.5">
+      <input
+        type="text"
+        aria-label={`Note for ${text(card, 'Name')}`}
+        placeholder="Add a note"
+        maxLength={300}
+        title={value}
+        value={value}
+        onChange={(event) => setValue(event.target.value)}
+        onBlur={save}
+        onKeyDown={(event) => event.key === 'Enter' && event.currentTarget.blur()}
+        className="h-8 w-72 min-w-40 rounded-md border border-transparent px-2 text-sm outline-none placeholder:text-neutral-300 hover:border-neutral-300 focus:border-blue-700"
+      />
+      {state === 'saved' && <Check className="size-3.5 shrink-0 text-emerald-600" aria-label="Saved" />}
+    </span>
+  )
+}
+
 export function Cards() {
   const { expire } = useAuth()
   // the daily limit is stored (`Daily Limit`) but not shown here
@@ -170,6 +217,9 @@ export function Cards() {
               <th scope="col" className={TH}>
                 Facebook shows<From>card on that account, from the sync</From>
               </th>
+              <th scope="col" className={TH}>
+                Notes<From>e.g. one card for a whole BM</From>
+              </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-neutral-100">
@@ -263,6 +313,9 @@ export function Cards() {
                         </span>
                       )
                     })}
+                  </td>
+                  <td className={TD}>
+                    <Note card={card} onError={setNotice} onSaved={cards.reload} />
                   </td>
                 </tr>
               )
