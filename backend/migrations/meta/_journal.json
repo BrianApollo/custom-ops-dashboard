@@ -99,6 +99,20 @@
       "when": 1796800000000,
       "tag": "0013_email_suppliers",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1798000000000,
+      "tag": "0014_fb_setups",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "6",
+      "when": 1798070000000,
+      "tag": "0015_fb_in_use_card",
+      "breakpoints": true
     }
   ]
 }

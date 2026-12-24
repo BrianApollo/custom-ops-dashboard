@@ -1,7 +1,7 @@
 import { Activity, Building2, CreditCard, Flag, User, type LucideIcon } from 'lucide-react'
 import { useMemo } from 'react'
 import { useRecords } from '../../data'
-import { text, type ApiRecord } from '../../lib/api'
+import { api, text, type ApiRecord } from '../../lib/api'
 import { searchWords } from '../../lib/search'
 
 export type Kind = 'profile' | 'bm' | 'adAccount' | 'page' | 'pixel'
@@ -31,7 +31,7 @@ export const KINDS: Record<Kind, KindMeta> = {
     syncedField: 'Last Sync',
     icon: User,
     fields:
-      'Profile ID,Profile Name,Profile Status,Permanent Token End Date,Token Valid,Last Sync,Hidden,Profile Email,Profile Link,Profile Review Date,Linked BM,Linked Pages,hasToken',
+      'Profile ID,Profile Name,Profile Status,Permanent Token End Date,Token Valid,Last Sync,Hidden,Profile Email,Profile Link,Profile Review Date,Linked BM,Linked Pages,BM Roles,hasToken',
   },
   bm: {
     table: 'business_managers',
@@ -52,7 +52,8 @@ export const KINDS: Record<Kind, KindMeta> = {
     idField: 'Ad Acc ID',
     syncedField: 'Last Synced',
     icon: CreditCard,
-    fields: 'Ad Acc ID,Ad Acc Name,Ad Acc Status,Disable Reason,Currency,Account Type,Timezone,Amount Spent,Last Synced,Hidden,Owner BM,Linked BM,Linked Pixels',
+    // `In Use` = we are running on it now (set by hand); `Card` = the card Facebook shows on the account (from the sync)
+    fields: 'Ad Acc ID,Ad Acc Name,Ad Acc Status,Disable Reason,Currency,Account Type,Timezone,Amount Spent,Last Synced,Hidden,Owner BM,Linked BM,Linked Pixels,In Use,Card',
   },
   page: {
     table: 'pages',
@@ -62,7 +63,7 @@ export const KINDS: Record<Kind, KindMeta> = {
     idField: 'Page ID',
     syncedField: 'Last Synced',
     icon: Flag,
-    fields: 'Page ID,Page Name,Published,Page Link,Verification Status,Fan Count,Last Synced,Hidden,Linked Profiles',
+    fields: 'Page ID,Page Name,Published,Page Link,Verification Status,Fan Count,Last Synced,Hidden,Linked Profiles,In Use',
   },
   pixel: {
     table: 'pixels',
@@ -110,6 +111,32 @@ export interface Data {
   // the Master Profile row, and the profile it points at
   masterRecordId?: string
   masterProfileId?: string
+  // the profile each outside tool logs in to Facebook as
+  tools: Partial<Record<Tool, { recordId: string; profileId?: string }>>
+}
+
+// Outside tools that act on Facebook as one of our profiles (Jay, 2026-12-24). Neither tool names the profile
+// through its API, so it is set by hand. Kept as extra rows of `master_profile` (Name = the tool), which is
+// already "a named pointer at a profile": no new table. The server skips these names when it looks for the
+// Master Profile (`facebook/credentials.ts`).
+export const TOOLS = ['RedTrack', 'Re:amaze'] as const
+export type Tool = (typeof TOOLS)[number]
+export const isTool = (name: string): name is Tool => (TOOLS as readonly string[]).includes(name)
+
+// what a profile is used for: 'Master' and/or the tools logged in as it
+export type Role = 'Master' | Tool
+export function rolesOf(data: Data, item: Item): Role[] {
+  if (item.kind !== 'profile') return []
+  return [...(data.masterProfileId === item.id ? (['Master'] as Role[]) : []), ...TOOLS.filter((tool) => data.tools[tool]?.profileId === item.id)]
+}
+
+// point a tool at a profile, or at none
+export async function saveTool(data: Data, tool: Tool, profileId: string | undefined) {
+  const row = data.tools[tool]
+  if (!profileId) {
+    if (row) await api(`/data/master_profile/${row.recordId}`, { method: 'DELETE' })
+  } else if (row) await api(`/data/master_profile/${row.recordId}`, { method: 'PATCH', body: { fields: { 'Profile Record': [profileId] } } })
+  else await api('/data/master_profile', { method: 'POST', body: { fields: { Name: tool, 'Profile Record': [profileId] } } })
 }
 
 export const itemKey = (kind: Kind, id: string) => `${kind}:${id}`
@@ -181,9 +208,16 @@ export function useInfrastructure() {
       pages: toItems('page', pages.records),
       pixels: toItems('pixel', pixels.records),
     }
-    const masterRecord = master.records[0]
+    // the rows named after a tool are not the Master Profile
+    const masterRecord = master.records.find((record) => !isTool(text(record, 'Name')))
+    const tools: Data['tools'] = {}
+    for (const record of master.records) {
+      const name = text(record, 'Name')
+      if (isTool(name) && !tools[name]) tools[name] = { recordId: record.id, profileId: (record.fields['Profile Record'] as string[] | undefined)?.[0] }
+    }
     return {
       ...lists,
+      tools,
       byKey: new Map(Object.values(lists).flatMap((items) => items.map((item) => [item.key, item] as const))),
       masterRecordId: masterRecord?.id,
       masterProfileId: (masterRecord?.fields['Profile Record'] as string[] | undefined)?.[0],
@@ -380,7 +414,7 @@ export const STATUS_CHOICES: Partial<Record<Kind, { field: string; values: strin
 
 export function badgesFor(data: Data, item: Item) {
   const badges: { label: string; tone: Tone }[] = []
-  if (item.kind === 'profile' && data.masterProfileId === item.id) badges.push({ label: 'Master', tone: 'blue' })
+  for (const role of rolesOf(data, item)) badges.push({ label: role, tone: 'blue' })
   if (item.status) badges.push({ label: item.status, tone: statusTone(item.status) })
   const mark = verificationMark(item)
   if (mark) badges.push({ label: mark.title, tone: 'neutral' })

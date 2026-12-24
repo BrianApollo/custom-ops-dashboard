@@ -163,13 +163,16 @@ interface ComboboxProps {
   onValueChange: (value: string) => void
   id?: string
   className?: string
+  // when set, the closed field is drawn as this (an "add" slot, say) with these classes instead of the usual box;
+  // for pickers that only ever add, so nothing is shown as chosen
+  trigger?: { className: string; content: ReactNode; label: string }
 }
 
 // Long lists are searched, not scrolled; only the first matches are drawn
 const COMBOBOX_MAX = 100
 
 // A select with a search box, for lists too long to scan
-export function Combobox({ value, options, placeholder, disabled, noun, onValueChange, id, className = '' }: ComboboxProps) {
+export function Combobox({ value, options, placeholder, disabled, noun, onValueChange, id, className = '', trigger }: ComboboxProps) {
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [active, setActive] = useState(0)
@@ -206,18 +209,24 @@ export function Combobox({ value, options, placeholder, disabled, noun, onValueC
       }}
     >
       <div className={`relative ${className}`}>
-        <Popover.Trigger
-          id={id}
-          disabled={disabled}
-          className="flex size-full items-center justify-between gap-2 rounded-md border border-neutral-300 bg-white pr-2.5 pl-3 text-left text-sm hover:bg-neutral-50 disabled:cursor-not-allowed disabled:bg-neutral-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
-        >
-          <span className={`flex min-w-0 items-center gap-2 ${selected ? 'pr-6' : 'text-neutral-400'}`}>
-            <span className="truncate">{selected?.label ?? placeholder}</span>
-            {selected?.badge && <StatusBadge status={selected.badge} />}
-          </span>
-          <ChevronDown className="size-4 shrink-0 text-neutral-500" />
-        </Popover.Trigger>
-        {selected && (
+        {trigger ? (
+          <Popover.Trigger id={id} disabled={disabled} aria-label={trigger.label} className={trigger.className}>
+            {trigger.content}
+          </Popover.Trigger>
+        ) : (
+          <Popover.Trigger
+            id={id}
+            disabled={disabled}
+            className="flex size-full items-center justify-between gap-2 rounded-md border border-neutral-300 bg-white pr-2.5 pl-3 text-left text-sm hover:bg-neutral-50 disabled:cursor-not-allowed disabled:bg-neutral-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+          >
+            <span className={`flex min-w-0 items-center gap-2 ${selected ? 'pr-6' : 'text-neutral-400'}`}>
+              <span className="truncate">{selected?.label ?? placeholder}</span>
+              {selected?.badge && <StatusBadge status={selected.badge} />}
+            </span>
+            <ChevronDown className="size-4 shrink-0 text-neutral-500" />
+          </Popover.Trigger>
+        )}
+        {selected && !trigger && (
           <button
             aria-label="Clear"
             onClick={() => onValueChange('')}

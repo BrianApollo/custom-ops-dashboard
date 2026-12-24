@@ -9,6 +9,9 @@ import { notFound } from '../lib/errors'
 import { FacebookClient, type FbObject } from '../lib/facebook'
 import { recordId } from '../lib/ids'
 import { withCredential } from './credentials'
+import { sharePage, sharePixel, type Bm } from './assets'
+import { checkMember, checkShare } from './shares'
+import { adminClient } from './tokens'
 
 export const syncRouter = Router()
 
@@ -23,7 +26,7 @@ const BM_AD_ACCOUNTS = link('business_managers', 'Linked Ad Accs')
 // replaced whole from the ad account's side, for the same reason
 const ACCOUNT_PIXELS = link('ad_accounts', 'Linked Pixels')
 
-const ACCOUNT_FIELDS = 'id,name,account_status,currency,amount_spent,timezone_name,business{id,name}'
+const ACCOUNT_FIELDS = 'id,name,account_status,currency,amount_spent,timezone_name,business{id,name},funding_source_details'
 const PIXEL_FIELDS = 'id,name,last_fired_time,is_unavailable,owner_business{id,name}'
 const fbAccountId = (account: FbObject) => String(account.id).replace(/^act_/, '')
 
@@ -232,6 +235,14 @@ async function syncWithToken(profileId: string, actorId: string | null) {
           appendLinkStatement(BM_PROFILES, id, [profileId]),
         ]
       })
+      // the role this profile holds in each business (admin or employee), kept on the profile for the Primary Setup page;
+      // businesses not seen this time keep what was stored
+      const roles = Object.fromEntries(
+        businesses.flatMap((b) => (Array.isArray(b.permitted_roles) ? [[bms.idOf(b.id), b.permitted_roles as string[]]] : [])),
+      )
+      if (Object.keys(roles).length) {
+        statements.push(sql(`UPDATE profiles SET bm_roles = json_patch(coalesce(bm_roles, '{}'), ?) WHERE id = ?`, JSON.stringify(roles), profileId))
+      }
       if (statements.length) await batch(statements)
       counts.bms = businesses.length
       log.push({ message: `Found ${businesses.length} Business Manager(s)`, level: 'success' })
@@ -263,16 +274,18 @@ async function syncWithToken(profileId: string, actorId: string | null) {
         const status = AD_ACCOUNT_STATUS[a.account_status] ?? 'Unknown'
         const spent = a.amount_spent === undefined ? null : Number(a.amount_spent) / 100
         const owner = bms.find(a.business?.id) ?? null
+        // "Mastercard *1786"; only some logins are shown it, so a sync that sees none keeps what is stored
+        const card = (a.funding_source_details?.display_string as string | undefined) ?? null
         return fresh
           ? sql(
-              `INSERT INTO ad_accounts (id, ad_acc_id, ad_acc_name, ad_acc_status, currency, amount_spent, timezone, owner_bm_id, last_synced, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-              id, fb, a.name, status, a.currency ?? null, spent, a.timezone_name ?? null, owner, now, now, now,
+              `INSERT INTO ad_accounts (id, ad_acc_id, ad_acc_name, ad_acc_status, currency, amount_spent, timezone, owner_bm_id, card, last_synced, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              id, fb, a.name, status, a.currency ?? null, spent, a.timezone_name ?? null, owner, card, now, now, now,
             )
           : sql(
               `UPDATE ad_accounts SET ad_acc_name = ?, ad_acc_status = ?, currency = ?, amount_spent = ?, timezone = ?, owner_bm_id = ?,
-                 last_synced = ?, updated_at = ? WHERE id = ?`,
-              a.name, status, a.currency ?? null, spent, a.timezone_name ?? null, owner, now, now, id,
+                 card = coalesce(?, card), last_synced = ?, updated_at = ? WHERE id = ?`,
+              a.name, status, a.currency ?? null, spent, a.timezone_name ?? null, owner, card, now, now, id,
             )
       })
 
@@ -361,3 +374,159 @@ async function syncWithToken(profileId: string, actorId: string | null) {
     return { counts, log }
   })
 }
+
+// One look at Facebook for one ad account and one business: is it shared, is a request waiting? When it is
+// shared the link is written the way a sync would write it, so every screen shows it. Nothing is changed on
+// Facebook. `profileIds` are the page's suggestion of who can see the account (the profile that owns a personal
+// account is not stored anywhere); the owning business's and the receiving business's profiles are added here.
+syncRouter.post('/shares/check', async (req, res) => {
+  const { adAccountId, bmId } = req.body ?? {}
+  const hints = Array.isArray(req.body?.profileIds) ? (req.body.profileIds as unknown[]).filter((id): id is string => typeof id === 'string' && /^rec[A-Za-z0-9]{14}$/.test(id)).slice(0, 6) : []
+  const [account] = await rows(sql('SELECT ad_acc_id, owner_bm_id FROM ad_accounts WHERE id = ?', String(adAccountId)))
+  if (!account) throw notFound(`Ad account ${adAccountId}`)
+  const [bm] = await rows(sql('SELECT bm_id FROM business_managers WHERE id = ?', String(bmId)))
+  if (!bm) throw notFound(`Business Manager ${bmId}`)
+
+  const tokensIn = async (bmRecordId: string) =>
+    (
+      await rows(
+        sql(
+          `SELECT p.permanent_token AS token FROM profile_business_managers j JOIN profiles p ON p.id = j.profile_id
+           WHERE j.business_manager_id = ? AND p.permanent_token IS NOT NULL AND p.permanent_token != ''
+             AND coalesce(p.profile_status, '') NOT IN ('Banned', 'Inactive')
+           ORDER BY j.position_in_business_manager`,
+          bmRecordId,
+        ),
+      )
+    ).map((row) => row.token as string)
+  const hinted = hints.length
+    ? (
+        await rows(
+          sql(
+            `SELECT permanent_token AS token FROM profiles WHERE id IN (SELECT value FROM json_each(?))
+               AND permanent_token IS NOT NULL AND permanent_token != ''`,
+            JSON.stringify(hints),
+          ),
+        )
+      ).map((row) => row.token as string)
+    : []
+  const owners = account.owner_bm_id ? await tokensIn(account.owner_bm_id as string) : []
+  const clients = (tokens: string[], most: number) => [...new Set(tokens)].slice(0, most).map((token) => new FacebookClient(token))
+
+  const result = await checkShare(clients([...hinted, ...owners], 4), clients(await tokensIn(String(bmId)), 2), String(account.ad_acc_id), String(bm.bm_id))
+  if (result.state === 'connected') await batch([appendLinkStatement(BM_AD_ACCOUNTS, String(bmId), [String(adAccountId)])])
+  res.json(result)
+})
+
+// One look at Facebook for one profile and one business: is the profile in it, or is its invite still waiting?
+// When it is in, the link and its role are written the way a sync would write them. Nothing changes on Facebook.
+syncRouter.post('/members/check', async (req, res) => {
+  const { profileId, bmId } = req.body ?? {}
+  const [profile] = await rows(sql('SELECT permanent_token AS token, profile_email AS email FROM profiles WHERE id = ?', String(profileId)))
+  if (!profile) throw notFound(`Profile ${profileId}`)
+  const [bm] = await rows(sql('SELECT bm_id FROM business_managers WHERE id = ?', String(bmId)))
+  if (!bm) throw notFound(`Business Manager ${bmId}`)
+  // admins to ask about a waiting invite: the business's other linked profiles that have a token
+  const others = await rows(
+    sql(
+      `SELECT p.permanent_token AS token FROM profile_business_managers j JOIN profiles p ON p.id = j.profile_id
+       WHERE j.business_manager_id = ? AND p.id != ? AND p.permanent_token IS NOT NULL AND p.permanent_token != ''
+         AND coalesce(p.profile_status, '') NOT IN ('Banned', 'Inactive')
+       ORDER BY j.position_in_business_manager LIMIT 3`,
+      String(bmId),
+      String(profileId),
+    ),
+  )
+  const result = await checkMember(
+    profile.token ? new FacebookClient(profile.token as string) : undefined,
+    others.map((row) => new FacebookClient(row.token as string)),
+    String(bm.bm_id),
+    String(profile.email ?? ''),
+  )
+  if (result.state === 'connected') {
+    await batch([
+      appendLinkStatement(BM_PROFILES, String(bmId), [String(profileId)]),
+      sql(`UPDATE profiles SET bm_roles = json_patch(coalesce(bm_roles, '{}'), ?) WHERE id = ?`, JSON.stringify({ [String(bmId)]: result.roles ?? [] }), String(profileId)),
+    ])
+  }
+  res.json({ state: result.state, calls: result.calls, detail: result.detail })
+})
+
+// a business as the share functions want it, and an admin login for it (asked once per business per request)
+const asBm = (row: Record<string, unknown>): Bm => ({ id: String(row.id), fbId: String(row.bm_id), name: String(row.bm_name ?? row.bm_id) })
+function admins() {
+  const found = new Map<string, Promise<FacebookClient | undefined>>()
+  return (bm: Bm) => {
+    if (!found.has(bm.id)) found.set(bm.id, adminClient(bm.id, bm.fbId))
+    return found.get(bm.id)!
+  }
+}
+
+// A pixel onto an ad account, really sent to Facebook (it is a share our app may make). `bmIds` is the page's
+// order of preference among the account's businesses (the setup's own first). `dryRun` only says what it would do.
+syncRouter.post('/pixels/share', async (req, res) => {
+  const { pixelId, adAccountId } = req.body ?? {}
+  const prefer = Array.isArray(req.body?.bmIds) ? (req.body.bmIds as unknown[]).map(String) : []
+  const [pixel] = await rows(sql('SELECT pixel_id, owner_bm_id FROM pixels WHERE id = ?', String(pixelId)))
+  if (!pixel) throw notFound(`Pixel ${pixelId}`)
+  const [account] = await rows(sql('SELECT ad_acc_id, owner_bm_id FROM ad_accounts WHERE id = ?', String(adAccountId)))
+  if (!account) throw notFound(`Ad account ${adAccountId}`)
+  const [owner] = pixel.owner_bm_id ? await rows(sql('SELECT id, bm_id, bm_name FROM business_managers WHERE id = ?', pixel.owner_bm_id)) : []
+  const bms = (
+    await rows(
+      sql(
+        `SELECT b.id, b.bm_id, b.bm_name FROM business_managers b
+         WHERE (b.id = ?1 OR b.id IN (SELECT business_manager_id FROM business_manager_ad_accounts WHERE ad_account_id = ?2))
+           AND coalesce(b.manual_status, '') != 'Dead' AND b.bm_id IS NOT NULL`,
+        account.owner_bm_id ?? '',
+        String(adAccountId),
+      ),
+    )
+  ).map(asBm)
+  const rank = (bm: Bm) => (prefer.includes(bm.id) ? prefer.indexOf(bm.id) : prefer.length)
+  bms.sort((a, b) => rank(a) - rank(b))
+  const result = await sharePixel(admins(), String(pixel.pixel_id), owner ? asBm(owner) : undefined, String(account.ad_acc_id), bms, req.body?.dryRun === true)
+  if (result.state === 'connected' && req.body?.dryRun !== true) {
+    await batch([
+      appendLinkStatement(ACCOUNT_PIXELS, String(adAccountId), [String(pixelId)]),
+      auditStatement(nowIso(), currentUser(res).id, 'facebook_pixel_share', 'ad_accounts', String(adAccountId)),
+    ])
+  }
+  res.json(result)
+})
+
+// A page to a profile, really sent to Facebook: assigned inside a business that holds the page and that the
+// profile is already in.
+syncRouter.post('/pages/share', async (req, res) => {
+  const { pageId, profileId } = req.body ?? {}
+  const prefer = Array.isArray(req.body?.bmIds) ? (req.body.bmIds as unknown[]).map(String) : []
+  const [page] = await rows(sql('SELECT page_id FROM pages WHERE id = ?', String(pageId)))
+  if (!page) throw notFound(`Page ${pageId}`)
+  const [profile] = await rows(sql('SELECT profile_name, profile_email, profile_id FROM profiles WHERE id = ?', String(profileId)))
+  if (!profile) throw notFound(`Profile ${profileId}`)
+  const bms = (
+    await rows(
+      sql(
+        `SELECT b.id, b.bm_id, b.bm_name FROM profile_business_managers j JOIN business_managers b ON b.id = j.business_manager_id
+         WHERE j.profile_id = ? AND coalesce(b.manual_status, '') != 'Dead' AND b.bm_id IS NOT NULL`,
+        String(profileId),
+      ),
+    )
+  ).map(asBm)
+  const rank = (bm: Bm) => (prefer.includes(bm.id) ? prefer.indexOf(bm.id) : prefer.length)
+  bms.sort((a, b) => rank(a) - rank(b))
+  const result = await sharePage(
+    admins(),
+    String(page.page_id),
+    { name: String(profile.profile_name ?? ''), email: String(profile.profile_email ?? ''), fbId: String(profile.profile_id ?? '') },
+    bms,
+    req.body?.dryRun === true,
+  )
+  if (result.state === 'connected' && req.body?.dryRun !== true) {
+    await batch([
+      appendLinkStatement(PAGE_PROFILES, String(pageId), [String(profileId)]),
+      auditStatement(nowIso(), currentUser(res).id, 'facebook_page_share', 'pages', String(pageId)),
+    ])
+  }
+  res.json(result)
+})

@@ -4,4 +4,32 @@
 
 @theme {
   --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+
+  /* Primary Setup: a tile whose ring has just closed, and the dots that fly out when a whole setup completes */
+  --animate-pop: pop 0.6s ease-out;
+  --animate-burst: burst 0.9s ease-out forwards;
+
+  @keyframes pop {
+    0% {
+      transform: scale(1);
+      box-shadow: 0 0 0 0 rgb(16 185 129 / 0.5);
+    }
+    40% {
+      transform: scale(1.06);
+    }
+    100% {
+      transform: scale(1);
+      box-shadow: 0 0 0 10px rgb(16 185 129 / 0);
+    }
+  }
+  @keyframes burst {
+    0% {
+      transform: translate(-50%, -50%) rotate(var(--turn)) translateY(0) scale(1);
+      opacity: 1;
+    }
+    100% {
+      transform: translate(-50%, -50%) rotate(var(--turn)) translateY(-34px) scale(0.4);
+      opacity: 0;
+    }
+  }
 }
