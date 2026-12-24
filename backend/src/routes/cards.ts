@@ -1,6 +1,5 @@
 import { Router } from 'express'
 import { currentUser } from '../auth/session'
-import { auditStatement } from '../lib/audit'
 import { batch, nowIso, rows, sql } from '../lib/d1'
 import { conflict, forbidden, invalid, notFound } from '../lib/errors'
 import { RECORD_ID } from '../lib/ids'
@@ -37,19 +36,32 @@ cardsRouter.post('/cards/:id/connect', async (req, res) => {
   if (!account) throw notFound(`Ad account ${adAccountId}`)
 
   const now = nowIso()
+  // "the first statement of THIS request made the link": the ad account carries the card with this request's
+  // timestamp. The delete and the audit row both hang on it, so a refused request changes nothing at all.
+  const LINKED = 'EXISTS (SELECT 1 FROM ad_accounts WHERE id = ?3 AND our_card_id = ?1 AND updated_at = ?2)'
   const [linked] = await batch([
     sql('UPDATE ad_accounts SET our_card_id = ?1, updated_at = ?2 WHERE id = ?3 AND our_card_id IS ?4 RETURNING id', cardId, now, adAccountId, from),
-    // every value on the right is the row as it was, so the last four digits are taken before the number goes
+    // Every value on the right is the row as it was, so the last four digits are taken before the number goes.
+    // A stored `last4` is kept only if it is exactly four digits.
     sql(
-      `UPDATE cards SET last4 = coalesce(nullif(last4, ''), substr(card_number, -4)), card_number = NULL, expiry = NULL, cvv = NULL, postcode = NULL,
-         status = 'Connected', updated_at = ?2
-       WHERE id = ?1 AND EXISTS (SELECT 1 FROM ad_accounts WHERE our_card_id = ?1)`,
+      `UPDATE cards SET last4 = CASE WHEN last4 GLOB '[0-9][0-9][0-9][0-9]' THEN last4 ELSE substr(card_number, -4) END,
+         card_number = NULL, expiry = NULL, cvv = NULL, postcode = NULL, status = 'Connected', updated_at = ?2
+       WHERE id = ?1 AND ${LINKED}`,
       cardId,
       now,
+      adAccountId,
+    ),
+    sql(
+      `INSERT INTO audit_log (at, user_id, action, table_name, record_id, detail)
+       SELECT ?2, ?4, 'card_connect', 'cards', ?1, ?5 WHERE ${LINKED}`,
+      cardId,
+      now,
+      adAccountId,
+      currentUser(res).id,
+      JSON.stringify({ adAccountId, from }),
     ),
   ])
   if (!linked.results.length) throw conflict('That ad account was changed by someone else just now. Nothing was changed.')
-  await batch([auditStatement(now, currentUser(res).id, 'card_connect', 'ad_accounts', adAccountId)])
   res.json({ connected: true })
 })
 
@@ -59,8 +71,19 @@ cardsRouter.post('/cards/:id/disconnect', async (req, res) => {
   const cardId = req.params.id
   const adAccountId = ids(res, cardId, req.body)
   const now = nowIso()
-  const cleared = await rows(sql('UPDATE ad_accounts SET our_card_id = NULL, updated_at = ?1 WHERE id = ?2 AND our_card_id = ?3 RETURNING id', now, adAccountId, cardId))
-  if (!cleared.length) throw conflict('That ad account was changed by someone else just now. Nothing was changed.')
-  await batch([auditStatement(now, currentUser(res).id, 'card_disconnect', 'ad_accounts', adAccountId)])
+  const [cleared] = await batch([
+    sql('UPDATE ad_accounts SET our_card_id = NULL, updated_at = ?1 WHERE id = ?2 AND our_card_id = ?3 RETURNING id', now, adAccountId, cardId),
+    // recorded only if this request took the card off (the account is empty with this request's timestamp)
+    sql(
+      `INSERT INTO audit_log (at, user_id, action, table_name, record_id, detail)
+       SELECT ?1, ?4, 'card_disconnect', 'cards', ?3, ?5 WHERE EXISTS (SELECT 1 FROM ad_accounts WHERE id = ?2 AND our_card_id IS NULL AND updated_at = ?1)`,
+      now,
+      adAccountId,
+      cardId,
+      currentUser(res).id,
+      JSON.stringify({ adAccountId }),
+    ),
+  ])
+  if (!cleared.results.length) throw conflict('That ad account was changed by someone else just now. Nothing was changed.')
   res.json({ connected: false })
 })
