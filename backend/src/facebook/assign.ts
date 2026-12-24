@@ -91,13 +91,16 @@ export async function assignToSystemUser(admin: Pick<FacebookClient, 'list' | 'b
         }
         chunk.forEach((id, index) => {
           const result = results[index]
-          if (!result || result.error) {
+          // an answer with no list in it, or with more pages than were read, is not proof that access is missing
+          const list = result?.body?.data
+          const unread = !result || result.error || !Array.isArray(list) || Boolean((result.body?.paging as { next?: string } | undefined)?.next)
+          if (unread) {
             const item = held.get(id)
             held.delete(id)
-            outcome.failed.push({ kind: group.kind, name: String(item?.name ?? id), message: `Could not check who it is assigned to, so it was left alone: ${result?.error ?? refusal ?? 'no answer'}` })
+            outcome.failed.push({ kind: group.kind, name: String(item?.name ?? id), message: `Could not check who it is assigned to, so it was left alone: ${result?.error || refusal || 'incomplete answer'}` })
             return
           }
-          const me = ((result.body?.data as FbObject[] | undefined) ?? []).find((user) => String(user.id) === systemUserId)
+          const me = (list as FbObject[]).find((user) => String(user.id) === systemUserId)
           if (me) has.set(id, (me.tasks as string[] | undefined) ?? [])
         })
       }

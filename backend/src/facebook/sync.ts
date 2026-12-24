@@ -513,7 +513,7 @@ syncRouter.post('/pages/share', async (req, res) => {
   const prefer = Array.isArray(req.body?.bmIds) ? (req.body.bmIds as unknown[]).map(String) : []
   const [page] = await rows(sql('SELECT page_id FROM pages WHERE id = ?', String(pageId)))
   if (!page) throw notFound(`Page ${pageId}`)
-  const [profile] = await rows(sql('SELECT profile_name, profile_email, profile_id FROM profiles WHERE id = ?', String(profileId)))
+  const [profile] = await rows(sql('SELECT profile_name, profile_email, profile_id, permanent_token AS token FROM profiles WHERE id = ?', String(profileId)))
   if (!profile) throw notFound(`Profile ${profileId}`)
   const bms = (
     await rows(
@@ -532,6 +532,8 @@ syncRouter.post('/pages/share', async (req, res) => {
     { name: String(profile.profile_name ?? ''), email: String(profile.profile_email ?? ''), fbId: String(profile.profile_id ?? '') },
     bms,
     dryRun,
+    // the profile's own login says exactly who it is inside each business
+    profile.token ? new FacebookClient(profile.token as string) : undefined,
   )
   if (result.state === 'connected' && !dryRun) {
     await batch([

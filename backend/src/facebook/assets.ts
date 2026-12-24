@@ -71,8 +71,11 @@ export async function sharePixel(adminFor: AdminFor, pixelFbId: string, owner: B
     if (!admin) continue
     // the stored link may be old: only go through a business Facebook says holds the account today
     const holds = await holdsAccount(admin, bm, accountFbId)
+    // A route that already exists but could not be confirmed just now stops the run: going on would hand the
+    // pixel to ANOTHER business for nothing. Try again later.
+    if (holds === undefined) return { state: 'unknown', detail: `Could not confirm that ${bm.name} holds this ad account just now, so nothing was changed. Try again.` }
     if (!holds) {
-      last = holds === false ? `${bm.name} no longer holds this ad account (sync to refresh).` : `Could not confirm that ${bm.name} holds this ad account.`
+      last = `${bm.name} no longer holds this ad account (sync to refresh).`
       continue
     }
     if (dryRun) return { state: 'connected', detail: `Would attach it through ${bm.name}.` }
@@ -119,7 +122,19 @@ export async function sharePixel(adminFor: AdminFor, pixelFbId: string, owner: B
 
 // A page to a person: inside a business that holds the page and that the profile is already in, an admin
 // assigns the page to that person. `profile` is how the person is found among the business's people.
-export async function sharePage(adminFor: AdminFor, pageFbId: string, profile: { name: string; email: string; fbId: string }, profileBms: Bm[], dryRun: boolean): Promise<AssetShare> {
+// Who the person is inside each business comes from the profile's OWN login (`own`): Facebook's list of that
+// login's business users, one per business, is exact. Without that login, only a single email match is
+// accepted; a name alone never is, because two people can share a name (review 2026-12-24).
+export async function sharePage(adminFor: AdminFor, pageFbId: string, profile: { name: string; email: string; fbId: string }, profileBms: Bm[], dryRun: boolean, own?: Client): Promise<AssetShare> {
+  // business id -> this profile's own user id in that business
+  let mine: Map<string, string> | undefined
+  if (own) {
+    try {
+      mine = new Map((await own.list('me/business_users', { fields: 'id,business', limit: 200 })).flatMap((user) => (user.business?.id ? [[String(user.business.id), String(user.id)] as [string, string]] : [])))
+    } catch {
+      mine = undefined
+    }
+  }
   if (!profileBms.length) return { state: 'failed', detail: `${profile.name} is in no business yet, so a page cannot be assigned to it this way.` }
   let last = ''
   let held = false
@@ -145,11 +160,14 @@ export async function sharePage(adminFor: AdminFor, pageFbId: string, profile: {
       continue
     }
     const same = (a: unknown, b: string) => !!b && String(a ?? '').trim().toLowerCase() === b.trim().toLowerCase()
-    const byEmail = people.filter((user) => same(user.email, profile.email))
-    const byName = people.filter((user) => same(user.name, profile.name))
-    const matches = byEmail.length ? byEmail : byName
+    const myId = mine?.get(bm.fbId)
+    const matches = myId ? people.filter((user) => String(user.id) === myId) : mine ? [] : people.filter((user) => same(user.email, profile.email))
     if (matches.length !== 1) {
-      last = matches.length ? `${matches.length} people in ${bm.name} are called ${profile.name}, so it was not assigned. Do this one by hand.` : `${profile.name} was not found among the people of ${bm.name}.`
+      last = mine
+        ? `Facebook does not list ${profile.name} as a person in ${bm.name} any more (sync to refresh).`
+        : matches.length
+          ? `${matches.length} people in ${bm.name} have that email, so it was not assigned. Do this one by hand.`
+          : `${profile.name} could not be identified for certain in ${bm.name} (no login stored for the profile, and no person there has its email). Do this one by hand.`
       continue
     }
     const person = matches[0]
