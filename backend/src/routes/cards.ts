@@ -38,13 +38,19 @@ cardsRouter.post('/cards/:id/connect', async (req, res) => {
   const now = nowIso()
   // "the first statement of THIS request made the link": the ad account carries the card with this request's
   // timestamp. The delete and the audit row both hang on it, so a refused request changes nothing at all.
+  // (Two identical requests in one millisecond share the timestamp: the second finds the card already linked to
+  // that same account and already emptied, and the audit row is not written twice.)
   const LINKED = 'EXISTS (SELECT 1 FROM ad_accounts WHERE id = ?3 AND our_card_id = ?1 AND updated_at = ?2)'
   const [linked] = await batch([
     sql('UPDATE ad_accounts SET our_card_id = ?1, updated_at = ?2 WHERE id = ?3 AND our_card_id IS ?4 RETURNING id', cardId, now, adAccountId, from),
     // Every value on the right is the row as it was, so the last four digits are taken before the number goes.
-    // A stored `last4` is kept only if it is exactly four digits.
+    // What stays is four digits or nothing: a stored `last4` only if it is exactly that, else the end of the
+    // number with spaces and dashes taken out.
     sql(
-      `UPDATE cards SET last4 = CASE WHEN last4 GLOB '[0-9][0-9][0-9][0-9]' THEN last4 ELSE substr(card_number, -4) END,
+      `UPDATE cards SET last4 = CASE
+           WHEN last4 GLOB '[0-9][0-9][0-9][0-9]' THEN last4
+           WHEN substr(replace(replace(card_number, ' ', ''), '-', ''), -4) GLOB '[0-9][0-9][0-9][0-9]' THEN substr(replace(replace(card_number, ' ', ''), '-', ''), -4)
+           ELSE NULL END,
          card_number = NULL, expiry = NULL, cvv = NULL, postcode = NULL, status = 'Connected', updated_at = ?2
        WHERE id = ?1 AND ${LINKED}`,
       cardId,
@@ -53,7 +59,8 @@ cardsRouter.post('/cards/:id/connect', async (req, res) => {
     ),
     sql(
       `INSERT INTO audit_log (at, user_id, action, table_name, record_id, detail)
-       SELECT ?2, ?4, 'card_connect', 'cards', ?1, ?5 WHERE ${LINKED}`,
+       SELECT ?2, ?4, 'card_connect', 'cards', ?1, ?5 WHERE ${LINKED}
+         AND NOT EXISTS (SELECT 1 FROM audit_log WHERE at = ?2 AND action = 'card_connect' AND record_id = ?1 AND detail = ?5)`,
       cardId,
       now,
       adAccountId,
@@ -76,7 +83,8 @@ cardsRouter.post('/cards/:id/disconnect', async (req, res) => {
     // recorded only if this request took the card off (the account is empty with this request's timestamp)
     sql(
       `INSERT INTO audit_log (at, user_id, action, table_name, record_id, detail)
-       SELECT ?1, ?4, 'card_disconnect', 'cards', ?3, ?5 WHERE EXISTS (SELECT 1 FROM ad_accounts WHERE id = ?2 AND our_card_id IS NULL AND updated_at = ?1)`,
+       SELECT ?1, ?4, 'card_disconnect', 'cards', ?3, ?5 WHERE EXISTS (SELECT 1 FROM ad_accounts WHERE id = ?2 AND our_card_id IS NULL AND updated_at = ?1)
+         AND NOT EXISTS (SELECT 1 FROM audit_log WHERE at = ?1 AND action = 'card_disconnect' AND record_id = ?3 AND detail = ?5)`,
       now,
       adAccountId,
       cardId,

@@ -92,7 +92,7 @@ const READ_ONLY: Record<string, string[]> = {
   ad_accounts: ['Our Card'],
   // a card's details are written once, from the bank (Work\\Accotta\\ops\\bluebanc-cards), and only ever deleted
   // here (src/routes/cards.ts): nothing may put them back on a connected card
-  cards: ['Card Number', 'Expiry', 'CVV', 'Postcode', 'Last 4'],
+  cards: ['Card Number', 'Expiry', 'CVV', 'Postcode', 'Last 4', 'Status'],
 }
 
 // tables where a create is an upsert: one row per value of this field
