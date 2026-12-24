@@ -9,9 +9,9 @@ import { invalid, notFound } from '../lib/errors'
 import { FacebookClient, type FbObject } from '../lib/facebook'
 import { recordId } from '../lib/ids'
 import { withCredential } from './credentials'
-import { sharePage, sharePixel, type Bm } from './assets'
+import { sharePage, sharePixel, UNREAD, type Bm } from './assets'
 import { checkMember, checkShare } from './shares'
-import { adminClient } from './tokens'
+import { adminLookup } from './tokens'
 
 export const syncRouter = Router()
 
@@ -464,9 +464,10 @@ function isDryRun(body: unknown): boolean {
 // a business as the share functions want it, and an admin login for it (asked once per business per request)
 const asBm = (row: Record<string, unknown>): Bm => ({ id: String(row.id), fbId: String(row.bm_id), name: String(row.bm_name ?? row.bm_id) })
 function admins() {
-  const found = new Map<string, Promise<FacebookClient | undefined>>()
+  const found = new Map<string, Promise<FacebookClient | typeof UNREAD | undefined>>()
   return (bm: Bm) => {
-    if (!found.has(bm.id)) found.set(bm.id, adminClient(bm.id, bm.fbId))
+    // a lookup that could not be made is passed on as such, never as "no admin"
+    if (!found.has(bm.id)) found.set(bm.id, adminLookup(bm.id, bm.fbId).then((lookup) => lookup.client ?? (lookup.unread ? UNREAD : undefined)))
     return found.get(bm.id)!
   }
 }

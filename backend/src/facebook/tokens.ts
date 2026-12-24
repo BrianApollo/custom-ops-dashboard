@@ -274,6 +274,14 @@ tokensRouter.put('/business-managers/:id/system-user-token', async (req, res) =>
 // A linked profile with a token that Facebook says is an admin of the business: the only kind of login that
 // may create a system user or hand it assets (the system user's own token may not assign to itself).
 export async function adminClient(bmRecordId: string, fbBmId: string) {
+  return (await adminLookup(bmRecordId, fbBmId)).client
+}
+
+// The same, and it also says when the question could not be asked: `unread` is true when no admin was found AND
+// a profile's login could not be checked just now (anything but a token Facebook has ended, which is a plain
+// "not an admin login"). The shares must not read that as "we have no admin there" (review 2026-12-24).
+export async function adminLookup(bmRecordId: string, fbBmId: string): Promise<{ client?: FacebookClient; unread: boolean }> {
+  let unread = false
   const profiles = await rows(
     sql(
       `SELECT p.permanent_token AS token FROM profile_business_managers j JOIN profiles p ON p.id = j.profile_id
@@ -284,10 +292,13 @@ export async function adminClient(bmRecordId: string, fbBmId: string) {
   )
   for (const profile of profiles) {
     const client = new FacebookClient(profile.token as string)
-    const businesses = await client.list('me/businesses', { fields: 'id,permitted_roles', limit: 100 }).catch(() => [])
-    if (businesses.some((b) => b.id === fbBmId && (b.permitted_roles ?? []).includes('ADMIN'))) return client
+    const businesses = await client.list('me/businesses', { fields: 'id,permitted_roles', limit: 100 }).catch((error) => {
+      if (!(error instanceof ApiError && error.code === TOKEN_INVALID)) unread = true
+      return [] as FbObject[]
+    })
+    if (businesses.some((b) => b.id === fbBmId && (b.permitted_roles ?? []).includes('ADMIN'))) return { client, unread: false }
   }
-  return undefined
+  return { unread }
 }
 
 tokensRouter.post('/business-managers/:id/system-user-token/generate', async (req, res) => {

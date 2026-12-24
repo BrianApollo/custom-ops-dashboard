@@ -20,8 +20,11 @@ export interface Bm {
   name: string
 }
 type Client = Pick<FacebookClient, 'list' | 'post'>
-// an admin login of a business, or undefined when none of our profiles with a token is one
-type AdminFor = (bm: Bm) => Promise<Client | undefined>
+// an admin login of a business; undefined when none of our profiles with a token is one; UNREAD when that could
+// not be checked just now, which is never read as "no admin" (review 2026-12-24)
+export const UNREAD = 'unread' as const
+type AdminFor = (bm: Bm) => Promise<Client | typeof UNREAD | undefined>
+const tryLater = (bm: Bm) => `Could not check our logins for ${bm.name} just now, so nothing was changed. Try again.`
 
 const said = (error: unknown) => (error as Error).message
 // Facebook must say yes in so many words: an answer without an error is not yet a success
@@ -52,6 +55,7 @@ export async function sharePixel(adminFor: AdminFor, pixelFbId: string, owner: B
   if (!owner) return { state: 'unknown', detail: 'The owner of this pixel is not known yet. Sync a profile that can see it.' }
   if (!accountBms.length) return { state: 'failed', detail: 'This ad account is in no business (a personal account), so a pixel cannot be attached to it this way.' }
   const ownerAdmin = await adminFor(owner)
+  if (ownerAdmin === UNREAD) return { state: 'unknown', detail: tryLater(owner) }
   if (!ownerAdmin) return { state: 'unknown', detail: `No profile with a token is an admin of ${owner.name}, which owns the pixel.` }
 
   // Businesses the pixel is already shared with. If that list cannot be read it is NOT taken as empty: nothing
@@ -66,8 +70,13 @@ export async function sharePixel(adminFor: AdminFor, pixelFbId: string, owner: B
   }
   const ready = [...accountBms.filter((bm) => bm.fbId === owner.fbId), ...accountBms.filter((bm) => bm.fbId !== owner.fbId && shared?.has(bm.fbId))]
   let last = ''
+  // set when a business was skipped only because our logins for it could not be checked just now
+  let later = ''
   for (const bm of ready) {
     const admin = bm.fbId === owner.fbId ? ownerAdmin : await adminFor(bm)
+    // A route that already exists but whose logins could not be checked stops the run, like an unconfirmed
+    // account below: going on would hand the pixel to ANOTHER business for nothing.
+    if (admin === UNREAD) return { state: 'unknown', detail: tryLater(bm) }
     if (!admin) continue
     // the stored link may be old: only go through a business Facebook says holds the account today
     const holds = await holdsAccount(admin, bm, accountFbId)
@@ -93,6 +102,10 @@ export async function sharePixel(adminFor: AdminFor, pixelFbId: string, owner: B
   for (const bm of accountBms) {
     if (bm.fbId === owner.fbId || shared.has(bm.fbId)) continue
     const admin = await adminFor(bm)
+    if (admin === UNREAD) {
+      later = tryLater(bm)
+      continue
+    }
     if (!admin) continue
     // never hand the pixel to a business that does not hold the account today
     const holds = await holdsAccount(admin, bm, accountFbId)
@@ -117,7 +130,8 @@ export async function sharePixel(adminFor: AdminFor, pixelFbId: string, owner: B
       return { state: 'failed', detail: `The pixel was shared to ${bm.name}, but attaching it failed: ${said(error)}` }
     }
   }
-  return last ? { state: 'failed', detail: last } : { state: 'unknown', detail: 'No profile with a token is an admin of a business this ad account is in.' }
+  if (last) return { state: 'failed', detail: last }
+  return { state: 'unknown', detail: later || 'No profile with a token is an admin of a business this ad account is in.' }
 }
 
 // A page to a person: inside a business that holds the page and that the profile is already in, an admin
@@ -131,15 +145,22 @@ export async function sharePage(adminFor: AdminFor, pageFbId: string, profile: {
   if (own) {
     try {
       mine = new Map((await own.list('me/business_users', { fields: 'id,business', limit: 200 })).flatMap((user) => (user.business?.id ? [[String(user.business.id), String(user.id)] as [string, string]] : [])))
-    } catch {
-      mine = undefined
+    } catch (error) {
+      // The profile HAS a login but Facebook would not answer for it: that is not "no login". Falling back to
+      // the stored email here could hand the page to whoever holds that email now, so nothing is assigned.
+      return { state: 'unknown', detail: `Could not ask Facebook who ${profile.name} is in its businesses (${said(error)}), so nothing was assigned. Reconnect the profile's login, or do this one by hand.` }
     }
   }
   if (!profileBms.length) return { state: 'failed', detail: `${profile.name} is in no business yet, so a page cannot be assigned to it this way.` }
   let last = ''
+  let later = ''
   let held = false
   for (const bm of profileBms) {
     const admin = await adminFor(bm)
+    if (admin === UNREAD) {
+      later = tryLater(bm)
+      continue
+    }
     if (!admin) continue
     let pages: FbObject[]
     try {
@@ -150,8 +171,8 @@ export async function sharePage(adminFor: AdminFor, pageFbId: string, profile: {
     }
     if (!pages.some((page) => String(page.id) === pageFbId)) continue
     held = true
-    // The person as this business knows them. Access must never go to the wrong person, so the match has to
-    // be the ONLY one: one person with that email, or failing that exactly one person with that name.
+    // The person as this business knows them. Access must never go to the wrong person: with the profile's own
+    // login it is exactly the user Facebook names; without one, the only person there with the profile's email.
     let people: FbObject[]
     try {
       people = await admin.list(`${bm.fbId}/business_users`, { fields: 'id,name,email', limit: 200 })
@@ -159,7 +180,9 @@ export async function sharePage(adminFor: AdminFor, pageFbId: string, profile: {
       last = said(error)
       continue
     }
-    const same = (a: unknown, b: string) => !!b && String(a ?? '').trim().toLowerCase() === b.trim().toLowerCase()
+    // an empty email (or only spaces) on either side is no evidence of anything
+    const clean = (value: unknown) => String(value ?? '').trim().toLowerCase()
+    const same = (a: unknown, b: string) => clean(b) !== '' && clean(a) === clean(b)
     const myId = mine?.get(bm.fbId)
     const matches = myId ? people.filter((user) => String(user.id) === myId) : mine ? [] : people.filter((user) => same(user.email, profile.email))
     if (matches.length !== 1) {
@@ -184,5 +207,6 @@ export async function sharePage(adminFor: AdminFor, pageFbId: string, profile: {
     }
   }
   if (last) return { state: 'failed', detail: last }
+  if (later) return { state: 'unknown', detail: later }
   return held ? { state: 'unknown', detail: 'No profile with a token is an admin of a business that holds this page.' } : { state: 'failed', detail: `None of the businesses ${profile.name} is in holds this page. Share the page to one of them first.` }
 }
