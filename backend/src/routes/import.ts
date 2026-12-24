@@ -21,6 +21,8 @@ const TABLES = new Map<string, TableInfo>()
 for (const value of Object.values(schema)) {
   if (!(value instanceof SQLiteTable)) continue
   const config = getTableConfig(value)
+  // bank cards never travel through the import routes: they are for admins only, through the data API
+  if (config.name === 'cards') continue
   const composite = config.primaryKeys[0]?.columns.map((c) => c.name)
   TABLES.set(config.name, {
     columns: new Set(config.columns.map((c) => c.name)),
@@ -144,5 +146,6 @@ importRouter.post('/query', async (req, res) => {
     throw badRequest('Only SELECT statements are allowed')
   }
   if (text.includes(';') || !Array.isArray(params)) throw badRequest('One statement, with a list of params')
+  if (/\bcards\b/i.test(text)) throw forbidden()
   res.json({ rows: await rows(sql(text, ...params)) })
 })

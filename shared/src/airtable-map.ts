@@ -5,8 +5,9 @@ export type FieldMapping =
   // uses that has no counterpart in the Airtable base. `values`, when set, are
   // the only values the field may hold, and it may not be emptied
   | { kind: 'column'; column: string; type: ColumnType; d1Only?: boolean; values?: string[] }
-  // a link that holds at most one record id, stored as a foreign key
-  | { kind: 'fk'; column: string; target: string }
+  // a link that holds at most one record id, stored as a foreign key. `d1Only` marks a link that has no
+  // counterpart in the Airtable base, so the old import must leave it alone
+  | { kind: 'fk'; column: string; target: string; d1Only?: boolean }
   // a many-to-many link stored in a junction table. `side` is 'a' for the
   // field the junction is built from and 'b' for the field it is checked against
   | {
@@ -196,7 +197,7 @@ export const TABLES: TableMapping[] = [
       'In Use': { kind: 'column', column: 'in_use', type: 'checkbox', d1Only: true },
       Card: d1Only('card'),
       // D1 only: OUR record of the card staff put on the account, chosen on the Cards page (`Card` is Facebook's word)
-      'Our Card': fk('our_card_id', 'cards'),
+      'Our Card': { kind: 'fk', column: 'our_card_id', target: 'cards', d1Only: true },
     },
   },
   {

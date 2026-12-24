@@ -256,7 +256,8 @@ function transform(live: AirtableTable[]) {
     const records = loaded.get(table.d1Table)!
     const fields = Object.entries(table.fields)
     const columns = fields.flatMap(([name, f]) => (f.kind === 'column' && !f.d1Only ? [{ name, f }] : []))
-    const fks = fields.flatMap(([name, f]) => (f.kind === 'fk' ? [{ name, f }] : []))
+    // a D1-only link (our own record, such as an ad account's card) is not Airtable's to overwrite
+    const fks = fields.flatMap(([name, f]) => (f.kind === 'fk' && !f.d1Only ? [{ name, f }] : []))
     const liveTypes = new Map(liveTable(live, table)?.fields.map((f) => [f.name, f.type]))
 
     const entry: TableData = {

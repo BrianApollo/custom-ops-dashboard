@@ -79,19 +79,31 @@ export function Cards() {
   const options = data.adAccounts
     .filter((account) => !account.hidden && !isDown(account))
     .sort((a, b) => a.name.localeCompare(b.name))
-    .map((account) => ({ value: account.id, label: account.name, detail: text(account.record, 'Card') || undefined }))
+    // the Facebook id tells two accounts with one name apart; the card Facebook shows helps to find the right one
+    .map((account) => ({ value: account.id, label: account.name, detail: [account.fbId, text(account.record, 'Card')].filter(Boolean).join(' · ') }))
 
   function mark(key: string) {
     setCopied(key)
     window.setTimeout(() => setCopied((now) => (now === key ? '' : now)), 1500)
   }
 
-  // our record lives on the ad account: one card per account, a card may sit on several accounts
-  async function connect(account: Item | undefined, cardId: string | null) {
+  // Our record lives on the ad account: one card per account, a card may sit on several accounts.
+  // `from` is the card this screen shows on the account (undefined = none). The account is read again first:
+  // if someone else has changed it since this screen loaded, nothing is written and the screen refreshes, so
+  // an old screen can never undo a newer choice.
+  async function connect(account: Item | undefined, cardId: string | null, from: string | undefined) {
     if (!account) return
     setBusy(account.id)
     setNotice('')
     try {
+      const fresh = await api<ApiRecord>(`/data/ad_accounts/${account.id}?fields=Our Card`)
+      const now = ((fresh.fields['Our Card'] as string[] | undefined) ?? [])[0]
+      if (now !== from) {
+        const other = cards.records?.find((card) => card.id === now)
+        setNotice(`${account.name} was changed by someone else just now${other ? ` (it is on ${text(other, 'Name')})` : ''}. The list has been refreshed; nothing was changed.`)
+        reload()
+        return
+      }
       await api(`/data/ad_accounts/${account.id}`, { method: 'PATCH', body: { fields: { 'Our Card': cardId ? [cardId] : [] } } })
       reload()
     } catch (err) {
@@ -192,7 +204,7 @@ export function Cards() {
                       {accounts.map((account) => (
                         <span key={account.id} className="inline-flex items-center gap-1 rounded-full border-[1.5px] border-blue-300 py-0.5 pr-1 pl-2.5 text-xs font-medium whitespace-nowrap text-blue-800">
                           {account.name}
-                          <button type="button" aria-label={`Take ${text(card, 'Name')} off ${account.name}`} disabled={busy === account.id} onClick={() => connect(account, null)} className="rounded-full p-0.5 text-blue-400 hover:bg-blue-50 hover:text-blue-800 disabled:opacity-50">
+                          <button type="button" aria-label={`Take ${text(card, 'Name')} off ${account.name}`} disabled={busy === account.id} onClick={() => connect(account, null, card.id)} className="rounded-full p-0.5 text-blue-400 hover:bg-blue-50 hover:text-blue-800 disabled:opacity-50">
                             <X className="size-3" />
                           </button>
                         </span>
@@ -204,7 +216,10 @@ export function Cards() {
                         placeholder="Pick ad account"
                         noun="ad accounts"
                         disabled={!ready}
-                        onValueChange={(accountId) => connect(data.adAccounts.find((account) => account.id === accountId), card.id)}
+                        onValueChange={(accountId) => {
+                          const account = data.adAccounts.find((item) => item.id === accountId)
+                          connect(account, card.id, ((account?.record.fields['Our Card'] as string[] | undefined) ?? [])[0])
+                        }}
                         trigger={{
                           className: 'inline-flex items-center rounded-full border-[1.5px] border-dashed border-neutral-300 px-2.5 py-0.5 text-xs font-medium whitespace-nowrap text-neutral-600 hover:border-blue-700 hover:text-blue-700 disabled:opacity-50',
                           content: accounts.length ? '+ Add' : '+ Pick ad account',
