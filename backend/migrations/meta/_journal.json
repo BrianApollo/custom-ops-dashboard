@@ -120,6 +120,13 @@
       "when": 1798156800000,
       "tag": "0016_cards",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1798160400000,
+      "tag": "0017_card_op",
+      "breakpoints": true
     }
   ]
 }

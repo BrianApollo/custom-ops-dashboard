@@ -155,6 +155,9 @@ export const adAccounts = sqliteTable(
     card: text('card'),
     // OUR record of the card staff put on it (chosen on the Cards page); `card` above is what Facebook says
     ourCardId: parent('our_card_id', () => cards),
+    // the id of the request that last changed `our_card_id` (src/routes/cards.ts): lets that request's other
+    // statements check that it, and not another one at the same moment, made the change
+    ourCardOp: text('our_card_op'),
     ownerBmId: parent('owner_bm_id', () => businessManagers),
     ...timestamps,
   },

@@ -36,13 +36,13 @@ cardsRouter.post('/cards/:id/connect', async (req, res) => {
   if (!account) throw notFound(`Ad account ${adAccountId}`)
 
   const now = nowIso()
-  // "the first statement of THIS request made the link": the ad account carries the card with this request's
-  // timestamp. The delete and the audit row both hang on it, so a refused request changes nothing at all.
-  // (Two identical requests in one millisecond share the timestamp: the second finds the card already linked to
-  // that same account and already emptied, and the audit row is not written twice.)
-  const LINKED = 'EXISTS (SELECT 1 FROM ad_accounts WHERE id = ?3 AND our_card_id = ?1 AND updated_at = ?2)'
+  // This request's own mark. The first statement writes it on the ad account only if it makes the link; the
+  // delete and the audit row both ask for it, so they happen only if THIS request made the link, whatever
+  // else arrives in the same millisecond. A refused request changes nothing and records nothing.
+  const op = crypto.randomUUID()
+  const MINE = 'EXISTS (SELECT 1 FROM ad_accounts WHERE id = ?3 AND our_card_id = ?1 AND our_card_op = ?4)'
   const [linked] = await batch([
-    sql('UPDATE ad_accounts SET our_card_id = ?1, updated_at = ?2 WHERE id = ?3 AND our_card_id IS ?4 RETURNING id', cardId, now, adAccountId, from),
+    sql('UPDATE ad_accounts SET our_card_id = ?1, updated_at = ?2, our_card_op = ?4 WHERE id = ?3 AND our_card_id IS ?5 RETURNING id', cardId, now, adAccountId, op, from),
     // Every value on the right is the row as it was, so the last four digits are taken before the number goes.
     // What stays is four digits or nothing: a stored `last4` only if it is exactly that, else the end of the
     // number with spaces and dashes taken out.
@@ -52,18 +52,19 @@ cardsRouter.post('/cards/:id/connect', async (req, res) => {
            WHEN substr(replace(replace(card_number, ' ', ''), '-', ''), -4) GLOB '[0-9][0-9][0-9][0-9]' THEN substr(replace(replace(card_number, ' ', ''), '-', ''), -4)
            ELSE NULL END,
          card_number = NULL, expiry = NULL, cvv = NULL, postcode = NULL, status = 'Connected', updated_at = ?2
-       WHERE id = ?1 AND ${LINKED}`,
+       WHERE id = ?1 AND ${MINE}`,
       cardId,
       now,
       adAccountId,
+      op,
     ),
     sql(
       `INSERT INTO audit_log (at, user_id, action, table_name, record_id, detail)
-       SELECT ?2, ?4, 'card_connect', 'cards', ?1, ?5 WHERE ${LINKED}
-         AND NOT EXISTS (SELECT 1 FROM audit_log WHERE at = ?2 AND action = 'card_connect' AND record_id = ?1 AND detail = ?5)`,
+       SELECT ?2, ?5, 'card_connect', 'cards', ?1, ?6 WHERE ${MINE}`,
       cardId,
       now,
       adAccountId,
+      op,
       currentUser(res).id,
       JSON.stringify({ adAccountId, from }),
     ),
@@ -78,16 +79,17 @@ cardsRouter.post('/cards/:id/disconnect', async (req, res) => {
   const cardId = req.params.id
   const adAccountId = ids(res, cardId, req.body)
   const now = nowIso()
+  const op = crypto.randomUUID()
   const [cleared] = await batch([
-    sql('UPDATE ad_accounts SET our_card_id = NULL, updated_at = ?1 WHERE id = ?2 AND our_card_id = ?3 RETURNING id', now, adAccountId, cardId),
-    // recorded only if this request took the card off (the account is empty with this request's timestamp)
+    sql('UPDATE ad_accounts SET our_card_id = NULL, updated_at = ?1, our_card_op = ?4 WHERE id = ?2 AND our_card_id = ?3 RETURNING id', now, adAccountId, cardId, op),
+    // recorded only if THIS request took the card off (its mark is on the account)
     sql(
       `INSERT INTO audit_log (at, user_id, action, table_name, record_id, detail)
-       SELECT ?1, ?4, 'card_disconnect', 'cards', ?3, ?5 WHERE EXISTS (SELECT 1 FROM ad_accounts WHERE id = ?2 AND our_card_id IS NULL AND updated_at = ?1)
-         AND NOT EXISTS (SELECT 1 FROM audit_log WHERE at = ?1 AND action = 'card_disconnect' AND record_id = ?3 AND detail = ?5)`,
+       SELECT ?1, ?5, 'card_disconnect', 'cards', ?3, ?6 WHERE EXISTS (SELECT 1 FROM ad_accounts WHERE id = ?2 AND our_card_id IS NULL AND our_card_op = ?4)`,
       now,
       adAccountId,
       cardId,
+      op,
       currentUser(res).id,
       JSON.stringify({ adAccountId }),
     ),
