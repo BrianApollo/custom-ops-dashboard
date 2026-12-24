@@ -5,7 +5,7 @@ import { getTable } from '../data/registry'
 import { appendLinkStatement, linkStatements } from '../data/write'
 import { auditStatement } from '../lib/audit'
 import { batch, IN_LIST, list, nowIso, rows, sql } from '../lib/d1'
-import { notFound } from '../lib/errors'
+import { invalid, notFound } from '../lib/errors'
 import { FacebookClient, type FbObject } from '../lib/facebook'
 import { recordId } from '../lib/ids'
 import { withCredential } from './credentials'
@@ -452,6 +452,15 @@ syncRouter.post('/members/check', async (req, res) => {
   res.json({ state: result.state, calls: result.calls, detail: result.detail })
 })
 
+// `dryRun` must be a real true or false. Anything else (the text "true", 1) is refused: it must never fall
+// through to a live write (review 2026-12-24).
+function isDryRun(body: unknown): boolean {
+  const value = (body as { dryRun?: unknown } | undefined)?.dryRun
+  if (value === undefined || value === false) return false
+  if (value === true) return true
+  throw invalid('dryRun must be true or false', 'dryRun')
+}
+
 // a business as the share functions want it, and an admin login for it (asked once per business per request)
 const asBm = (row: Record<string, unknown>): Bm => ({ id: String(row.id), fbId: String(row.bm_id), name: String(row.bm_name ?? row.bm_id) })
 function admins() {
@@ -465,6 +474,7 @@ function admins() {
 // A pixel onto an ad account, really sent to Facebook (it is a share our app may make). `bmIds` is the page's
 // order of preference among the account's businesses (the setup's own first). `dryRun` only says what it would do.
 syncRouter.post('/pixels/share', async (req, res) => {
+  const dryRun = isDryRun(req.body)
   const { pixelId, adAccountId } = req.body ?? {}
   const prefer = Array.isArray(req.body?.bmIds) ? (req.body.bmIds as unknown[]).map(String) : []
   const [pixel] = await rows(sql('SELECT pixel_id, owner_bm_id FROM pixels WHERE id = ?', String(pixelId)))
@@ -485,8 +495,8 @@ syncRouter.post('/pixels/share', async (req, res) => {
   ).map(asBm)
   const rank = (bm: Bm) => (prefer.includes(bm.id) ? prefer.indexOf(bm.id) : prefer.length)
   bms.sort((a, b) => rank(a) - rank(b))
-  const result = await sharePixel(admins(), String(pixel.pixel_id), owner ? asBm(owner) : undefined, String(account.ad_acc_id), bms, req.body?.dryRun === true)
-  if (result.state === 'connected' && req.body?.dryRun !== true) {
+  const result = await sharePixel(admins(), String(pixel.pixel_id), owner ? asBm(owner) : undefined, String(account.ad_acc_id), bms, dryRun)
+  if (result.state === 'connected' && !dryRun) {
     await batch([
       appendLinkStatement(ACCOUNT_PIXELS, String(adAccountId), [String(pixelId)]),
       auditStatement(nowIso(), currentUser(res).id, 'facebook_pixel_share', 'ad_accounts', String(adAccountId)),
@@ -498,6 +508,7 @@ syncRouter.post('/pixels/share', async (req, res) => {
 // A page to a profile, really sent to Facebook: assigned inside a business that holds the page and that the
 // profile is already in.
 syncRouter.post('/pages/share', async (req, res) => {
+  const dryRun = isDryRun(req.body)
   const { pageId, profileId } = req.body ?? {}
   const prefer = Array.isArray(req.body?.bmIds) ? (req.body.bmIds as unknown[]).map(String) : []
   const [page] = await rows(sql('SELECT page_id FROM pages WHERE id = ?', String(pageId)))
@@ -520,9 +531,9 @@ syncRouter.post('/pages/share', async (req, res) => {
     String(page.page_id),
     { name: String(profile.profile_name ?? ''), email: String(profile.profile_email ?? ''), fbId: String(profile.profile_id ?? '') },
     bms,
-    req.body?.dryRun === true,
+    dryRun,
   )
-  if (result.state === 'connected' && req.body?.dryRun !== true) {
+  if (result.state === 'connected' && !dryRun) {
     await batch([
       appendLinkStatement(PAGE_PROFILES, String(pageId), [String(profileId)]),
       auditStatement(nowIso(), currentUser(res).id, 'facebook_page_share', 'pages', String(pageId)),

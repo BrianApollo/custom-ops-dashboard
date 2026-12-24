@@ -357,6 +357,8 @@ tokensRouter.post('/business-managers/:id/system-user-token/generate', async (re
 tokensRouter.post('/business-managers/:id/system-user/assign', async (req, res) => {
   const [bm] = await rows(sql('SELECT bm_id, bm_name, system_user_id FROM business_managers WHERE id = ?', req.params.id))
   if (!bm) throw notFound(`Business Manager ${req.params.id}`)
+  // a real true or false only: the text "true" must never fall through to a live write (review 2026-12-24)
+  if (req.body?.dryRun !== undefined && typeof req.body.dryRun !== 'boolean') throw invalid('dryRun must be true or false', 'dryRun')
   const dryRun = req.body?.dryRun === true
   const failed: { kind: string; name: string; message: string }[] = []
   const done = (result: string, message: string, assigned = 0, already = 0) => res.json({ result, message, assigned, already, failed, dryRun })

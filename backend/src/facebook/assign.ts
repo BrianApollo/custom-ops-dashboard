@@ -75,18 +75,30 @@ export async function assignToSystemUser(admin: Pick<FacebookClient, 'list' | 'b
           fields: 'id,tasks',
           limit: '200',
         }).toString()
-        // a pixel whose list cannot be read is simply assigned again, which changes nothing
-        const results = await admin
-          .batch(
+        // A pixel whose list cannot be read is NOT assigned on a guess: it is reported and left alone.
+        // (Review 2026-12-24: treating an unread list as "not assigned" could send fifty writes on one refused read.)
+        let results: Awaited<ReturnType<typeof admin.batch>> = []
+        let refusal = ''
+        try {
+          results = await admin.batch(
             chunk.map((id) => ({
               method: 'GET' as const,
               relative_url: `${id}/assigned_users?${query}`,
             })),
           )
-          .catch(() => [])
-        results.forEach((result, index) => {
+        } catch (error) {
+          refusal = (error as Error).message
+        }
+        chunk.forEach((id, index) => {
+          const result = results[index]
+          if (!result || result.error) {
+            const item = held.get(id)
+            held.delete(id)
+            outcome.failed.push({ kind: group.kind, name: String(item?.name ?? id), message: `Could not check who it is assigned to, so it was left alone: ${result?.error ?? refusal ?? 'no answer'}` })
+            return
+          }
           const me = ((result.body?.data as FbObject[] | undefined) ?? []).find((user) => String(user.id) === systemUserId)
-          if (me) has.set(chunk[index], (me.tasks as string[] | undefined) ?? [])
+          if (me) has.set(id, (me.tasks as string[] | undefined) ?? [])
         })
       }
     }
@@ -118,13 +130,14 @@ export async function assignToSystemUser(admin: Pick<FacebookClient, 'list' | 'b
           })),
         )
         results.forEach((result, index) => {
-          if (!result.error) outcome.assigned++
-          else if (attempt < group.tasks.length - 1) refused.push(chunk[index])
+          // counted only when Facebook says yes in so many words
+          if (!result.error && result.body?.success === true) outcome.assigned++
+          else if (result.error && attempt < group.tasks.length - 1) refused.push(chunk[index])
           else
             outcome.failed.push({
               kind: group.kind,
               name: String(chunk[index].name ?? chunk[index].id),
-              message: result.error,
+              message: result.error ?? 'Facebook did not confirm the assignment',
             })
         })
       }
