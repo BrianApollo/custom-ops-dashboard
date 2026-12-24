@@ -1,5 +1,5 @@
 import { Check, Copy, Search, X } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useAuth } from '../auth'
 import { Confirm, type Confirmation } from '../components/campaign-view/shared'
 import { Count, From, TD, TH } from '../components/fb-setup/parts'
@@ -14,7 +14,8 @@ import { api, ApiError, text, type ApiRecord } from '../lib/api'
 // as `Our Card` on the ad account) and what Facebook itself says is on that account (`Card`, from the sync).
 // Once a card is connected to an ad account its number, date and code are DELETED from the database and only
 // the last four digits stay (Jay, same day): the details are needed once, to type them into Facebook.
-// Reads and writes go through the ordinary data API; nothing here talks to the bank.
+// Reads go through the ordinary data API. The two writes (connect, take off) go to the server's own Cards routes,
+// because linking the account and deleting the details must happen in one step. Nothing here talks to the bank.
 
 // the last four digits in what Facebook shows for an account's card ("VISA *1234")
 export const lastFour = (shown: string) => shown.match(/(\d{4})\D*$/)?.[1] ?? ''
@@ -48,8 +49,6 @@ export function Cards() {
   const [copied, setCopied] = useState('')
   const [busy, setBusy] = useState('')
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
-  // cards whose details this screen has already asked the server to delete
-  const wiped = useRef(new Set<string>())
 
   // our record: card id -> the ad accounts staff said it is on
   const onCard = useMemo(() => {
@@ -60,14 +59,6 @@ export function Cards() {
     }
     return map
   }, [data])
-
-  // The rule: a connected card holds no details. Normally they are deleted the moment it is connected; this
-  // catches a card where that second step did not get through (a lost connection, say).
-  useEffect(() => {
-    for (const card of cards.records ?? []) {
-      if (onCard.get(card.id)?.length && (text(card, 'Card Number') || text(card, 'CVV')) && !wiped.current.has(card.id)) void wipe(card.id)
-    }
-  })
 
   const failure = cards.error ?? error
   if (failure) {
@@ -101,44 +92,22 @@ export function Cards() {
     window.setTimeout(() => setCopied((now) => (now === key ? '' : now)), 1500)
   }
 
-  // Deletes a card's number, date and code from the database; the name and last four digits stay
-  async function wipe(cardId: string) {
-    wiped.current.add(cardId)
-    try {
-      await api(`/data/cards/${cardId}`, { method: 'PATCH', body: { fields: { 'Card Number': null, Expiry: null, CVV: null, Status: 'Connected' } } })
-      cards.reload()
-    } catch (err) {
-      wiped.current.delete(cardId)
-      if (err instanceof ApiError && err.status === 401) expire()
-      else setNotice(`The card is connected, but its details could not be deleted yet: ${(err as Error).message}`)
-    }
-  }
-
-  // Our record lives on the ad account: one card per account, a card may sit on several accounts.
-  // `from` is the card this screen shows on the account (undefined = none). The account is read again first:
-  // if someone else has changed it since this screen loaded, nothing is written and the screen refreshes, so
-  // an old screen can never undo a newer choice.
-  async function connect(account: Item | undefined, cardId: string | null, from: string | undefined) {
-    if (!account) return
+  // Our record lives on the ad account: one card per account, a card may sit on several accounts. The server
+  // links the account and deletes the card's details in one step. `from` is the card this screen shows on the
+  // account (undefined = none); if someone has changed that since the screen loaded, the server refuses and
+  // the screen refreshes, so an old screen can never undo a newer choice.
+  async function connect(account: Item, cardId: string, on: boolean, from?: string) {
     setBusy(account.id)
     setNotice('')
     try {
-      const fresh = await api<ApiRecord>(`/data/ad_accounts/${account.id}?fields=Our Card`)
-      const now = ((fresh.fields['Our Card'] as string[] | undefined) ?? [])[0]
-      if (now !== from) {
-        const other = cards.records?.find((card) => card.id === now)
-        setNotice(`${account.name} was changed by someone else just now${other ? ` (it is on ${text(other, 'Name')})` : ''}. The list has been refreshed; nothing was changed.`)
-        reload()
-        return
-      }
-      await api(`/data/ad_accounts/${account.id}`, { method: 'PATCH', body: { fields: { 'Our Card': cardId ? [cardId] : [] } } })
-      // connected: the details have done their job
-      if (cardId) await wipe(cardId)
-      reload()
+      await api(`/cards/${cardId}/${on ? 'connect' : 'disconnect'}`, { method: 'POST', body: on ? { adAccountId: account.id, from: from ?? null } : { adAccountId: account.id } })
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) expire()
-      else setNotice((err as Error).message)
+      else setNotice(err instanceof ApiError && err.status === 409 ? `${account.name}: ${err.message} The list has been refreshed.` : (err as Error).message)
     } finally {
+      // whatever the answer (even a lost one), show what the database holds now
+      reload()
+      cards.reload()
       setBusy('')
     }
   }
@@ -242,7 +211,7 @@ export function Cards() {
                       {accounts.map((account) => (
                         <span key={account.id} className="inline-flex items-center gap-1 rounded-full border-[1.5px] border-blue-300 py-0.5 pr-1 pl-2.5 text-xs font-medium whitespace-nowrap text-blue-800">
                           {account.name}
-                          <button type="button" aria-label={`Take ${text(card, 'Name')} off ${account.name}`} disabled={busy === account.id} onClick={() => connect(account, null, card.id)} className="rounded-full p-0.5 text-blue-400 hover:bg-blue-50 hover:text-blue-800 disabled:opacity-50">
+                          <button type="button" aria-label={`Take ${text(card, 'Name')} off ${account.name}`} disabled={busy === account.id} onClick={() => connect(account, card.id, false)} className="rounded-full p-0.5 text-blue-400 hover:bg-blue-50 hover:text-blue-800 disabled:opacity-50">
                             <X className="size-3" />
                           </button>
                         </span>
@@ -257,7 +226,7 @@ export function Cards() {
                         onValueChange={(accountId) => {
                           const account = data.adAccounts.find((item) => item.id === accountId)
                           if (!account) return
-                          const go = () => connect(account, card.id, ((account.record.fields['Our Card'] as string[] | undefined) ?? [])[0])
+                          const go = () => connect(account, card.id, true, ((account.record.fields['Our Card'] as string[] | undefined) ?? [])[0])
                           // nothing left to delete: connect straight away
                           if (!number) return go()
                           setConfirmation({

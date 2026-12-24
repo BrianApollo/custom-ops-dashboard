@@ -87,6 +87,9 @@ const READ_ONLY: Record<string, string[]> = {
   ai_videos: ['Last Upload At'],
   schedule: ['Last Reponse Time'],
   campaigns: ['Launched At'],
+  // our record of the card on an ad account is written only by the Cards routes (src/routes/cards.ts), which
+  // delete the card's details in the same step
+  ad_accounts: ['Our Card'],
 }
 
 // tables where a create is an upsert: one row per value of this field
