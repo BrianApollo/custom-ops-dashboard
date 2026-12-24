@@ -17,7 +17,7 @@ const MAX_BATCH = 200
 const DAY_MS = 24 * 60 * 60 * 1000
 
 // Writes to these are recorded in the audit log, and their responses are never cached
-const SENSITIVE = new Set(['profiles', 'business_managers', 'ad_accounts', 'pages', 'pixels', 'users'])
+const SENSITIVE = new Set(['profiles', 'business_managers', 'ad_accounts', 'pages', 'pixels', 'users', 'cards'])
 
 function cacheable(res: Response, meta: TableMeta) {
   // the browser keeps the response but must revalidate it; an unchanged list costs a 304 with no body

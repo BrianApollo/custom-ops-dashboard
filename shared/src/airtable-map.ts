@@ -195,6 +195,27 @@ export const TABLES: TableMapping[] = [
       // Card = the card Facebook shows on the account, written by the sync when a login may see it.
       'In Use': { kind: 'column', column: 'in_use', type: 'checkbox', d1Only: true },
       Card: d1Only('card'),
+      // D1 only: OUR record of the card staff put on the account, chosen on the Cards page (`Card` is Facebook's word)
+      'Our Card': fk('our_card_id', 'cards'),
+    },
+  },
+  {
+    // D1 only (Jay, 2026-12-25): bank cards shared with staff, full details on purpose. Admins only.
+    airtableName: 'Cards',
+    d1Table: 'cards',
+    fields: {
+      Name: d1Only('name'),
+      'Card Number': d1Only('card_number'),
+      Expiry: d1Only('expiry'),
+      CVV: d1Only('cvv'),
+      Postcode: d1Only('postcode'),
+      'Last 4': d1Only('last4'),
+      'Daily Limit': { kind: 'column', column: 'daily_limit', type: 'real', d1Only: true },
+      Status: d1Only('status'),
+      Bank: d1Only('bank'),
+      'Bank Card ID': d1Only('bank_card_id'),
+      Notes: d1Only('notes'),
+      'Ad Accounts': inverse('ad_accounts', 'our_card_id'),
     },
   },
   {

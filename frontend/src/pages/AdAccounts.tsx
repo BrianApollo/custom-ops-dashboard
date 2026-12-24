@@ -8,6 +8,7 @@ import { RoleMark } from '../components/infrastructure/RoleMark'
 import { itemKey, useInfrastructure, type Item } from '../components/infrastructure/model'
 import { useRecords } from '../data'
 import { api, ApiError, text } from '../lib/api'
+import { lastFour } from './Cards'
 
 // Every ad account in one list (Jay, 2026-12-24): is it one we are running on, how far along is it, what card
 // is on it, and can RedTrack see it. Same records as Infrastructure (useInfrastructure); the only thing written
@@ -16,6 +17,8 @@ export function AdAccounts() {
   const { expire } = useAuth()
   const { data, error, reload } = useInfrastructure()
   const setups = useRecords('fb_setups', { fields: 'Name,Slots' })
+  // our own record of the card staff put on each account (picked on the Cards page)
+  const cards = useRecords('cards', { fields: 'Name,Last 4' })
   const [show, setShow] = useState<'active' | 'all'>('active')
   const [query, setQuery] = useState('')
   const [notice, setNotice] = useState('')
@@ -45,6 +48,7 @@ export function AdAccounts() {
   const isActive = (account: Item) => pending[account.id] ?? account.record.fields['In Use'] === true
   const seen = (account: Item) => (redtrack ? reaches(redtrack, account) : undefined)
   const card = (account: Item) => text(account.record, 'Card')
+  const ourCard = (account: Item) => (cards.records ?? []).find((record) => record.id === ((account.record.fields['Our Card'] as string[] | undefined) ?? [])[0])
   const all = data.adAccounts.filter((account) => !account.hidden)
   const active = all.filter(isActive)
   const words = query.trim().toLowerCase()
@@ -136,6 +140,9 @@ export function AdAccounts() {
                 Card<From>from Facebook</From>
               </th>
               <th scope="col" className={TH}>
+                Our card<From>our record, Cards page</From>
+              </th>
+              <th scope="col" className={TH}>
                 BMs<From>sync</From>
               </th>
               <th scope="col" className={TH}>
@@ -156,6 +163,7 @@ export function AdAccounts() {
                 .flatMap((id) => data.byKey.get(itemKey('bm', id)) ?? [])
                 .map((bm) => bm.name)
               const down = isDown(account)
+              const ours = ourCard(account)
               return (
                 <tr key={account.id} data-account={account.id} data-active={isActive(account)}>
                   <th scope="row" className={`${TD} text-left font-medium`}>
@@ -169,6 +177,15 @@ export function AdAccounts() {
                     <Spend account={account} />
                   </td>
                   <td className={`${TD} whitespace-nowrap ${card(account) ? '' : 'text-neutral-400'}`}>{card(account) || 'No card'}</td>
+                  <td className={`${TD} whitespace-nowrap`}>
+                    {ours ? (
+                      <span className={lastFour(card(account)) === text(ours, 'Last 4') ? 'text-emerald-700' : 'font-medium text-red-700'} title={lastFour(card(account)) === text(ours, 'Last 4') ? 'Facebook shows the same card' : 'Facebook shows a different card'}>
+                        {text(ours, 'Name')} · {text(ours, 'Last 4')}
+                      </span>
+                    ) : (
+                      <span className="text-neutral-400">-</span>
+                    )}
+                  </td>
                   <td className={`${TD} max-w-64 truncate text-neutral-600`} title={bms.join(', ')}>
                     {bms.length ? bms.join(', ') : <span className="text-neutral-400">None</span>}
                   </td>

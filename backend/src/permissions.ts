@@ -88,6 +88,10 @@ export const SECRET_FIELDS = new Set([
   'Original Data',
   'Proxy',
   'System User ID',
+  // table `cards` is admin-only already (no rule above = nothing for other roles); this keeps the two
+  // fields that matter out of reach even if a read rule is ever added for another role
+  'Card Number',
+  'CVV',
 ])
 
 export const canSeeSecrets = (role: Role) => isAdmin(role) || role === 'service'

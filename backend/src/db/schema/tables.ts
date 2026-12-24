@@ -114,6 +114,26 @@ export const businessManagers = sqliteTable(
   (t) => [index('idx_business_managers_bm_id').on(t.bmId)],
 )
 
+// Bank cards handed to staff to put on ad accounts (Jay, 2026-12-25). The full number, date, code and postcode
+// are stored as they are, on purpose: staff copy them into Facebook. Admins only (permissions.ts).
+export const cards = sqliteTable('cards', {
+  id: id(),
+  name: text('name'),
+  cardNumber: text('card_number'),
+  // MM/YY
+  expiry: text('expiry'),
+  cvv: text('cvv'),
+  postcode: text('postcode'),
+  last4: text('last4'),
+  dailyLimit: real('daily_limit'),
+  status: text('status'),
+  bank: text('bank'),
+  // the bank's own id for the card, to find it again there
+  bankCardId: text('bank_card_id'),
+  notes: text('notes'),
+  ...timestamps,
+})
+
 export const adAccounts = sqliteTable(
   'ad_accounts',
   {
@@ -133,12 +153,15 @@ export const adAccounts = sqliteTable(
     // we are running on it now (set by hand), and the card Facebook shows on it (from the sync)
     inUse: checkbox('in_use'),
     card: text('card'),
+    // OUR record of the card staff put on it (chosen on the Cards page); `card` above is what Facebook says
+    ourCardId: parent('our_card_id', () => cards),
     ownerBmId: parent('owner_bm_id', () => businessManagers),
     ...timestamps,
   },
   (t) => [
     index('idx_ad_accounts_ad_acc_id').on(t.adAccId),
     index('idx_ad_accounts_owner_bm_id').on(t.ownerBmId),
+    index('idx_ad_accounts_our_card_id').on(t.ourCardId),
   ],
 )
 

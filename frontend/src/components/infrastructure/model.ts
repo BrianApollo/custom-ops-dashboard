@@ -52,8 +52,9 @@ export const KINDS: Record<Kind, KindMeta> = {
     idField: 'Ad Acc ID',
     syncedField: 'Last Synced',
     icon: CreditCard,
-    // `In Use` = we are running on it now (set by hand); `Card` = the card Facebook shows on the account (from the sync)
-    fields: 'Ad Acc ID,Ad Acc Name,Ad Acc Status,Disable Reason,Currency,Account Type,Timezone,Amount Spent,Last Synced,Hidden,Owner BM,Linked BM,Linked Pixels,In Use,Card',
+    // `In Use` = we are running on it now (set by hand); `Card` = the card Facebook shows on the account (from the sync);
+    // `Our Card` = our own record of the card staff put on it (chosen on the Cards page)
+    fields: 'Ad Acc ID,Ad Acc Name,Ad Acc Status,Disable Reason,Currency,Account Type,Timezone,Amount Spent,Last Synced,Hidden,Owner BM,Linked BM,Linked Pixels,In Use,Card,Our Card',
   },
   page: {
     table: 'pages',
