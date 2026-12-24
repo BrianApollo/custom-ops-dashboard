@@ -1,6 +1,7 @@
 import { Check, Copy, Search, X } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAuth } from '../auth'
+import { Confirm, type Confirmation } from '../components/campaign-view/shared'
 import { Count, From, TD, TH } from '../components/fb-setup/parts'
 import { isDown } from '../components/fb-setup/model'
 import { useInfrastructure, type Item } from '../components/infrastructure/model'
@@ -11,12 +12,13 @@ import { api, ApiError, text, type ApiRecord } from '../lib/api'
 // Bank cards for staff to put on ad accounts (Jay, 2026-12-25). The full details are shown on purpose: staff
 // copy them into Facebook. Two records sit side by side: OUR record of where a card went (picked here, stored
 // as `Our Card` on the ad account) and what Facebook itself says is on that account (`Card`, from the sync).
+// Once a card is connected to an ad account its number, date and code are DELETED from the database and only
+// the last four digits stay (Jay, same day): the details are needed once, to type them into Facebook.
 // Reads and writes go through the ordinary data API; nothing here talks to the bank.
 
 // the last four digits in what Facebook shows for an account's card ("VISA *1234")
 export const lastFour = (shown: string) => shown.match(/(\d{4})\D*$/)?.[1] ?? ''
 const grouped = (digits: string) => digits.replace(/\s+/g, '').replace(/(.{4})(?=.)/g, '$1 ')
-const money = (value: unknown) => (typeof value === 'number' ? `$${value.toLocaleString('en-US')}` : '')
 // "Facebook 2" before "Facebook 10"
 const byName = (a: ApiRecord, b: ApiRecord) => text(a, 'Name').localeCompare(text(b, 'Name'), undefined, { numeric: true })
 
@@ -38,12 +40,16 @@ function CopyValue({ value, shown, label, copied, onCopy }: { value: string; sho
 
 export function Cards() {
   const { expire } = useAuth()
-  const cards = useRecords('cards', { fields: 'Name,Card Number,Expiry,CVV,Postcode,Last 4,Daily Limit,Status,Notes' })
+  // the daily limit is stored (`Daily Limit`) but not shown here
+  const cards = useRecords('cards', { fields: 'Name,Card Number,Expiry,CVV,Postcode,Last 4,Status,Notes' })
   const { data, error, reload } = useInfrastructure()
   const [query, setQuery] = useState('')
   const [notice, setNotice] = useState('')
   const [copied, setCopied] = useState('')
   const [busy, setBusy] = useState('')
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
+  // cards whose details this screen has already asked the server to delete
+  const wiped = useRef(new Set<string>())
 
   // our record: card id -> the ad accounts staff said it is on
   const onCard = useMemo(() => {
@@ -54,6 +60,14 @@ export function Cards() {
     }
     return map
   }, [data])
+
+  // The rule: a connected card holds no details. Normally they are deleted the moment it is connected; this
+  // catches a card where that second step did not get through (a lost connection, say).
+  useEffect(() => {
+    for (const card of cards.records ?? []) {
+      if (onCard.get(card.id)?.length && (text(card, 'Card Number') || text(card, 'CVV')) && !wiped.current.has(card.id)) void wipe(card.id)
+    }
+  })
 
   const failure = cards.error ?? error
   if (failure) {
@@ -72,7 +86,7 @@ export function Cards() {
     const accounts = (onCard.get(card.id) ?? []).map((account) => account.name).join(' ')
     return `${text(card, 'Name')} ${text(card, 'Last 4')} ${text(card, 'Notes')} ${accounts}`.toLowerCase().includes(words)
   })
-  const free = all.filter((card) => !onCard.get(card.id)?.length).length
+  const free = all.filter((card) => !onCard.get(card.id)?.length && text(card, 'Card Number')).length
   // an account we say carries this card, while Facebook shows another card (or none) on it
   const differs = (card: ApiRecord, account: Item) => lastFour(text(account.record, 'Card')) !== text(card, 'Last 4')
   const wrong = all.reduce((n, card) => n + (onCard.get(card.id) ?? []).filter((account) => differs(card, account)).length, 0)
@@ -85,6 +99,19 @@ export function Cards() {
   function mark(key: string) {
     setCopied(key)
     window.setTimeout(() => setCopied((now) => (now === key ? '' : now)), 1500)
+  }
+
+  // Deletes a card's number, date and code from the database; the name and last four digits stay
+  async function wipe(cardId: string) {
+    wiped.current.add(cardId)
+    try {
+      await api(`/data/cards/${cardId}`, { method: 'PATCH', body: { fields: { 'Card Number': null, Expiry: null, CVV: null, Status: 'Connected' } } })
+      cards.reload()
+    } catch (err) {
+      wiped.current.delete(cardId)
+      if (err instanceof ApiError && err.status === 401) expire()
+      else setNotice(`The card is connected, but its details could not be deleted yet: ${(err as Error).message}`)
+    }
   }
 
   // Our record lives on the ad account: one card per account, a card may sit on several accounts.
@@ -105,6 +132,8 @@ export function Cards() {
         return
       }
       await api(`/data/ad_accounts/${account.id}`, { method: 'PATCH', body: { fields: { 'Our Card': cardId ? [cardId] : [] } } })
+      // connected: the details have done their job
+      if (cardId) await wipe(cardId)
       reload()
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) expire()
@@ -117,7 +146,7 @@ export function Cards() {
   return (
     <>
       <h1 className="text-2xl font-semibold tracking-tight">Cards</h1>
-      <p className="mt-1 text-sm text-neutral-600">Click a number to copy it. When you put a card on an ad account, pick that ad account here.</p>
+      <p className="mt-1 text-sm text-neutral-600">Click a number to copy it. When the card is saved on an ad account in Facebook, pick that ad account here: the card's details are then deleted and only its last 4 digits stay.</p>
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <Count n={all.length}>cards</Count>
         <Count n={free} tone={free ? 'good' : 'neutral'}>
@@ -167,9 +196,6 @@ export function Cards() {
                 Postcode
               </th>
               <th scope="col" className={TH}>
-                Daily limit
-              </th>
-              <th scope="col" className={TH}>
                 Connected to<From>our record: pick the ad account</From>
               </th>
               <th scope="col" className={TH}>
@@ -181,24 +207,36 @@ export function Cards() {
             {rows.map((card) => {
               const accounts = onCard.get(card.id) ?? []
               const number = text(card, 'Card Number')
-              const ready = !!number
+              const connected = accounts.length > 0
+              // still being made at the bank
+              const making = !number && text(card, 'Status') === 'Getting details'
+              // the full details are on show only while the card waits to be used
+              const open = !!number && !connected
               return (
                 <tr key={card.id} data-card={card.id}>
                   <th scope="row" className={`${TD} sticky left-0 bg-white text-left font-medium whitespace-nowrap`}>
                     {text(card, 'Name')}
-                    {text(card, 'Status') && text(card, 'Status') !== 'Active' && <span className="ml-2 text-xs font-medium text-amber-700">{text(card, 'Status')}</span>}
                   </th>
-                  <td className={TD}>{ready ? <CopyValue value={number} shown={grouped(number)} label={`${text(card, 'Name')} card number`} copied={copied === `${card.id}n`} onCopy={() => mark(`${card.id}n`)} /> : <span className="text-neutral-400">Not ready yet</span>}</td>
                   <td className={TD}>
-                    <CopyValue value={text(card, 'Expiry')} label="month and year" copied={copied === `${card.id}e`} onCopy={() => mark(`${card.id}e`)} />
+                    {open ? (
+                      <CopyValue value={number} shown={grouped(number)} label={`${text(card, 'Name')} card number`} copied={copied === `${card.id}n`} onCopy={() => mark(`${card.id}n`)} />
+                    ) : making ? (
+                      <span className="text-neutral-400">Not ready yet</span>
+                    ) : (
+                      <span className="px-1.5 font-mono text-[13px] whitespace-nowrap text-neutral-600" title={connected ? 'Connected: the full details have been deleted' : 'The full details have been deleted'}>
+                        •••• {text(card, 'Last 4')}
+                      </span>
+                    )}
                   </td>
                   <td className={TD}>
-                    <CopyValue value={text(card, 'CVV')} label="CVV" copied={copied === `${card.id}c`} onCopy={() => mark(`${card.id}c`)} />
+                    <CopyValue value={open ? text(card, 'Expiry') : ''} label="month and year" copied={copied === `${card.id}e`} onCopy={() => mark(`${card.id}e`)} />
                   </td>
                   <td className={TD}>
-                    <CopyValue value={text(card, 'Postcode')} label="postcode" copied={copied === `${card.id}p`} onCopy={() => mark(`${card.id}p`)} />
+                    <CopyValue value={open ? text(card, 'CVV') : ''} label="CVV" copied={copied === `${card.id}c`} onCopy={() => mark(`${card.id}c`)} />
                   </td>
-                  <td className={`${TD} whitespace-nowrap tabular-nums`}>{money(card.fields['Daily Limit']) || <span className="text-neutral-400">-</span>}</td>
+                  <td className={TD}>
+                    <CopyValue value={open ? text(card, 'Postcode') : ''} label="postcode" copied={copied === `${card.id}p`} onCopy={() => mark(`${card.id}p`)} />
+                  </td>
                   <td className={TD}>
                     <div className="flex flex-wrap items-center gap-1.5">
                       {accounts.map((account) => (
@@ -215,10 +253,23 @@ export function Cards() {
                         options={options.filter((option) => !accounts.some((account) => account.id === option.value))}
                         placeholder="Pick ad account"
                         noun="ad accounts"
-                        disabled={!ready}
+                        disabled={making}
                         onValueChange={(accountId) => {
                           const account = data.adAccounts.find((item) => item.id === accountId)
-                          connect(account, card.id, ((account?.record.fields['Our Card'] as string[] | undefined) ?? [])[0])
+                          if (!account) return
+                          const go = () => connect(account, card.id, ((account.record.fields['Our Card'] as string[] | undefined) ?? [])[0])
+                          // nothing left to delete: connect straight away
+                          if (!number) return go()
+                          setConfirmation({
+                            title: `${text(card, 'Name')} is on ${account.name}?`,
+                            body: (
+                              <>
+                                Only say yes once the card is saved on that ad account in Facebook. Its number, date and code are then <b>deleted here for good</b>; only the last 4 digits ({text(card, 'Last 4')}) stay.
+                              </>
+                            ),
+                            action: 'Yes, connect and delete details',
+                            run: go,
+                          })
                         }}
                         trigger={{
                           className: 'inline-flex items-center rounded-full border-[1.5px] border-dashed border-neutral-300 px-2.5 py-0.5 text-xs font-medium whitespace-nowrap text-neutral-600 hover:border-blue-700 hover:text-blue-700 disabled:opacity-50',
@@ -251,6 +302,7 @@ export function Cards() {
         </table>
         {rows.length === 0 && <p className="px-4 py-10 text-center text-sm text-neutral-500">{all.length ? 'Nothing matches.' : 'No cards yet.'}</p>}
       </div>
+      <Confirm confirmation={confirmation} onClose={() => setConfirmation(null)} />
     </>
   )
 }
