@@ -234,6 +234,7 @@ function Hub() {
               connecting={connecting}
               suppliers={supplierNames}
               others={others}
+              unsaved={unsaved}
               onMerged={merged}
               onRefresh={() => {
                 setVersion((v) => v + 1)

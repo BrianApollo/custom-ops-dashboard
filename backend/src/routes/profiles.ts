@@ -23,7 +23,13 @@ import { isAdmin } from '../permissions'
 //     key, the kept record's value winning
 //   - the other record's Business Managers, pages, ad accounts, files, Master / tool roles and Setups slots
 //     move to it
-// Then the other record is deleted. Nothing is written unless both records are exactly as they were read.
+// Then the other record is deleted.
+//
+// All or nothing: the merge is ONE transaction, and its first two statements compare BOTH records, column by
+// column, and every setup that names the other record, with what was read to plan it. If anything differs (a
+// save, a sync, another merge, a setup edited or added in between) those statements fail on purpose, the
+// transaction is rolled back and nothing at all is written. Links, roles and files are moved by the database
+// itself inside that transaction, so there is nothing of theirs to read too early.
 export const profilesRouter = Router()
 
 type Junction = Extract<FieldMapping, { kind: 'junction' }>
@@ -75,6 +81,12 @@ export interface MergePlan {
 export function planMerge(keep: Row, from: Row, take: Set<string>): MergePlan {
   if (hasLogin(keep) && hasLogin(from) && !same(keep.profile_id, from.profile_id)) {
     throw conflict('Each of these records holds its own Facebook login, so they are two different profiles. They cannot be merged.')
+  }
+  // the UID a profile arrived with is its identity: two records that carry different ones are two people
+  const uids = (row: Row) => new Set([row.uid, row.profile_fb_uid].filter((value) => !blank(value)).map((value) => String(value).trim()))
+  const [mine, theirs] = [uids(keep), uids(from)]
+  if (mine.size && theirs.size && ![...mine].some((uid) => theirs.has(uid))) {
+    throw conflict('These records carry different Facebook UIDs, so they are two different profiles. They cannot be merged.')
   }
   const plan: MergePlan = { set: {}, filled: [], conflicts: [], loginMoves: !hasLogin(keep) && hasLogin(from), receivedDiffer: [] }
   for (const column of Object.keys(keep)) {
@@ -134,6 +146,17 @@ function swapId(value: unknown, from: string, keep: string): unknown {
   return value
 }
 
+// one setup's slots after the swap: a record that would now sit in a main slot and in the backup slot of the same
+// kind keeps the main one
+function swapSlots(raw: string, from: string, keep: string) {
+  const slots = swapId(JSON.parse(raw), from, keep) as Record<string, unknown>
+  for (const [backup, list] of Object.entries(slots)) {
+    const main = backup.startsWith('backup') ? slots[backup.charAt(6).toLowerCase() + backup.slice(7)] : undefined
+    if (Array.isArray(list) && Array.isArray(main)) slots[backup] = list.filter((id) => !main.includes(id))
+  }
+  return JSON.stringify(slots)
+}
+
 async function load(keepId: string, fromId: string) {
   if (!RECORD_ID.test(keepId)) throw invalid('Not a profile id', 'id')
   if (!RECORD_ID.test(fromId)) throw invalid('from must be a profile id', 'from')
@@ -184,36 +207,52 @@ export async function previewMerge(keepId: string, fromId: string) {
   }
 }
 
-// The merge. `seen` is each record's `updated_at` as the caller's preview showed it: every statement asks that
-// both are still that, so a record changed in between (or two merges at once) changes nothing at all.
+// A statement that does nothing when `ok` holds and fails when it does not, which rolls the whole transaction back
+// (SQLite has no RAISE outside a trigger; json() of a text that is not JSON is the error it can be made to give).
+const REFUSED = 'merge-refused-something-changed'
+const mustHold = (ok: string) => `SELECT CASE WHEN ${ok} THEN 1 ELSE json('${REFUSED}') END AS held`
+
+// The merge. `seen` is each record's `updated_at` as the caller's preview showed it, so what was confirmed is
+// what is merged.
 export async function mergeProfiles(keepId: string, fromId: string, take: string[], seen: { keep?: unknown; from?: unknown }, actorId: string | null) {
+  if (typeof seen?.keep !== 'string' || typeof seen?.from !== 'string') throw invalid('seen must hold both records as the preview showed them', 'seen')
   const { keep, from } = await load(keepId, fromId)
-  const CHANGED = 'One of the two profiles was changed since you looked. Nothing was merged; open the merge again.'
-  if ((seen.keep !== undefined && seen.keep !== keep.updated_at) || (seen.from !== undefined && seen.from !== from.updated_at)) throw conflict(CHANGED)
+  const CHANGED = 'Something changed since you looked (one of the two profiles, or a setup that holds one). Nothing was merged; open the merge again.'
+  if (seen.keep !== keep.updated_at || seen.from !== from.updated_at) throw conflict(CHANGED)
   const plan = planMerge(keep, from, new Set(take))
   const unknown = take.filter((column) => !plan.conflicts.some((c) => c.column === column))
   if (unknown.length) throw invalid(`Not a field the two records fill differently: ${unknown.join(', ')}`, 'take')
 
-  // the kept record's new stamp is one no earlier write can have left on it
-  const stamp = nowIso()
-  const now = stamp === keep.updated_at ? new Date(Date.parse(stamp) + 1).toISOString() : stamp
-  // ?1 kept id, ?2 other id, ?3 / ?4 their stamps as read, ?5 the new stamp
-  const base = [keepId, fromId, keep.updated_at, from.updated_at, now]
-  // for the statements that never name the new stamp: a statement is given exactly the values it names
-  const four = base.slice(0, 4)
-  const UNTOUCHED = '(SELECT count(*) FROM profiles WHERE (id = ?1 AND updated_at = ?3) OR (id = ?2 AND updated_at = ?4)) = 2'
-  // after the kept record has been written by THIS request, and the other one is still as it was read
-  const MINE = 'EXISTS (SELECT 1 FROM profiles WHERE id = ?1 AND updated_at = ?5) AND EXISTS (SELECT 1 FROM profiles WHERE id = ?2 AND updated_at = ?4)'
-
-  const setups = (await rows(sql(`SELECT id, slots FROM fb_setups WHERE instr(coalesce(slots, ''), ?) > 0`, fromId))).flatMap((row) => {
+  const setups = (await rows(sql(`SELECT id, slots FROM fb_setups WHERE instr(coalesce(slots, ''), ?) > 0`, fromId))).map((row) => {
     try {
-      return [{ id: row.id as string, before: row.slots as string, after: JSON.stringify(swapId(JSON.parse(row.slots as string), fromId, keepId)) }]
+      return { id: row.id as string, before: row.slots as string, after: swapSlots(row.slots as string, fromId, keepId) }
     } catch {
-      return []
+      // a setup whose slots are not readable is left alone; it is still part of what must not have changed
+      return { id: row.id as string, before: row.slots as string, after: row.slots as string }
     }
   })
+  const now = nowIso()
+  // a record exactly as it was read: every column compared (`IS` also matches an empty one), so a change that
+  // left `updated_at` alone, or was made in the same millisecond, is still seen
+  const asRead = (row: Row) => {
+    const columns = Object.keys(row)
+    return sql(mustHold(`(SELECT count(*) FROM profiles WHERE ${columns.map((column, index) => `${column} IS ?${index + 1}`).join(' AND ')}) = 1`), ...columns.map((column) => row[column]))
+  }
   const columns = Object.keys(plan.set)
   const statements = [
+    asRead(keep),
+    asRead(from),
+    // the setups that name the other record are exactly the ones that were read, each with the slots that were read
+    sql(
+      mustHold(
+        `NOT EXISTS (SELECT 1 FROM fb_setups s WHERE instr(coalesce(s.slots, ''), ?1) > 0
+           AND NOT EXISTS (SELECT 1 FROM json_each(?2) e WHERE json_extract(e.value, '$.id') = s.id AND json_extract(e.value, '$.before') = s.slots))
+         AND NOT EXISTS (SELECT 1 FROM json_each(?2) e
+           WHERE NOT EXISTS (SELECT 1 FROM fb_setups s WHERE s.id = json_extract(e.value, '$.id') AND s.slots = json_extract(e.value, '$.before')))`,
+      ),
+      fromId,
+      JSON.stringify(setups.map(({ id, before }) => ({ id, before }))),
+    ),
     // the other record's links, added after the kept record's own; a link both have stays as the kept one has it
     ...junctions().map((j) =>
       sql(
@@ -221,43 +260,46 @@ export async function mergeProfiles(keepId: string, fromId: string, take: string
          SELECT ?1, a.${j.otherColumn},
            coalesce((SELECT max(x.${j.positionColumn}) + 1 FROM ${j.table} x WHERE x.${j.selfColumn} = ?1), 0) + row_number() OVER (ORDER BY a.${j.positionColumn}) - 1,
            a.${otherPosition(j)}
-         FROM ${j.table} a WHERE a.${j.selfColumn} = ?2 AND ${UNTOUCHED}
+         FROM ${j.table} a WHERE a.${j.selfColumn} = ?2
          ON CONFLICT (${j.selfColumn}, ${j.otherColumn}) DO NOTHING`,
-        ...four,
+        keepId,
+        fromId,
       ),
     ),
     // Master Profile and the tool rows that pointed at the other record
-    sql(`UPDATE master_profile SET profile_id = ?1, updated_at = ?5 WHERE profile_id = ?2 AND ${UNTOUCHED}`, ...base),
-    // files of a field the kept record has none for
+    sql('UPDATE master_profile SET profile_id = ?1, updated_at = ?3 WHERE profile_id = ?2', keepId, fromId, now),
+    // every file of the other record, after the kept record's own files of the same field: none is dropped
     sql(
-      `UPDATE attachments SET record_id = ?1 WHERE table_name = 'profiles' AND record_id = ?2 AND ${UNTOUCHED}
-         AND field_name NOT IN (SELECT k.field_name FROM attachments k WHERE k.table_name = 'profiles' AND k.record_id = ?1)`,
-      ...four,
+      `UPDATE attachments SET record_id = ?1,
+         position = position + coalesce((SELECT max(k.position) + 1 FROM attachments k WHERE k.table_name = 'profiles' AND k.record_id = ?1 AND k.field_name = attachments.field_name), 0)
+       WHERE table_name = 'profiles' AND record_id = ?2`,
+      keepId,
+      fromId,
     ),
-    ...setups.map((setup) => sql(`UPDATE fb_setups SET slots = ?6, updated_at = ?5 WHERE id = ?7 AND slots = ?8 AND ${UNTOUCHED}`, ...base, setup.after, setup.id, setup.before)),
-    // the kept record itself: from here on its stamp is this request's
+    ...setups.filter((setup) => setup.after !== setup.before).map((setup) => sql('UPDATE fb_setups SET slots = ?1, updated_at = ?2 WHERE id = ?3', setup.after, now, setup.id)),
     sql(
-      `UPDATE profiles SET ${columns.map((column, index) => `${column} = ?${index + 6}`).join(', ')}${columns.length ? ', ' : ''}updated_at = ?5
-       WHERE id = ?1 AND ${UNTOUCHED} RETURNING id`,
-      ...base,
+      `UPDATE profiles SET ${columns.map((column, index) => `${column} = ?${index + 3}`).join(', ')}${columns.length ? ', ' : ''}updated_at = ?2 WHERE id = ?1`,
+      keepId,
+      now,
       ...columns.map((column) => plan.set[column]),
     ),
+    // names of what moved, never a value
     sql(
-      `INSERT INTO audit_log (at, user_id, action, table_name, record_id, detail) SELECT ?5, ?6, 'profile_merge', 'profiles', ?1, ?7 WHERE ${MINE}`,
-      ...base,
+      `INSERT INTO audit_log (at, user_id, action, table_name, record_id, detail) VALUES (?1, ?2, 'profile_merge', 'profiles', ?3, ?4)`,
+      now,
       actorId,
-      // names of what moved, never a value
-      JSON.stringify({ from: fromId, fromName: from.profile_name ?? null, loginMoved: plan.loginMoves, filled: plan.filled, took: take, setups: setups.map((setup) => setup.id) }),
+      keepId,
+      JSON.stringify({ from: fromId, loginMoved: plan.loginMoves, filled: plan.filled, took: take, setups: setups.map((setup) => setup.id) }),
     ),
-    // files the kept record already had a copy of go with the other record
-    sql(`DELETE FROM attachments WHERE table_name = 'profiles' AND record_id = ?2 AND ${MINE}`, ...base),
     // last: the other record, and with it (by the tables' own rule) the links it still held
-    sql(`DELETE FROM profiles WHERE id = ?2 AND updated_at = ?4 AND EXISTS (SELECT 1 FROM profiles WHERE id = ?1 AND updated_at = ?5)`, ...base),
+    sql('DELETE FROM profiles WHERE id = ?', fromId),
   ]
-  const results = await batch(statements)
-  // the kept record's own statement tells whether this request went through
-  const written = results[statements.length - 4]
-  if (!written.results.length) throw conflict(CHANGED)
+  try {
+    await batch(statements)
+  } catch (error) {
+    if (String((error as Error)?.message ?? error).includes('JSON')) throw conflict(CHANGED)
+    throw error
+  }
   return { merged: true, kept: keepId, removed: fromId }
 }
 

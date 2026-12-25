@@ -48,6 +48,8 @@ interface Props {
   others: MergeOption[]
   // chosen before the box opens (the page already knows which one)
   other?: string
+  // profiles with edits typed in but not saved: merging would lose them, so they have to be saved or dropped first
+  unsaved?: Set<string>
   onClose: () => void
   // `kept` stays, `removed` no longer exists
   onMerged: (kept: string, removed: string) => void
@@ -56,7 +58,7 @@ interface Props {
 // Two records of the same person become one (Jay, 2026-12-26). The record with the Facebook login is the one
 // kept; blanks are filled from the other, and where both hold a different value the user picks. Everything is
 // shown before anything is done, and the server does it in one step or not at all.
-export function MergeDialog({ current, others, other: preset, onClose, onMerged }: Props) {
+export function MergeDialog({ current, others, other: preset, unsaved, onClose, onMerged }: Props) {
   const { expire } = useAuth()
   const [other, setOther] = useState(preset ?? '')
   // which of the two is kept, once chosen by hand; until then the one with the login is
@@ -108,6 +110,7 @@ export function MergeDialog({ current, others, other: preset, onClose, onMerged 
     }
   }
 
+  const dirty = other !== '' && Boolean(unsaved?.has(other))
   const moving = preview ? Object.entries(preview.moves).filter(([, count]) => count > 0) : []
   const show = (value: unknown) => (value === null || value === undefined || value === '' ? '(blank)' : String(value))
 
@@ -134,6 +137,7 @@ export function MergeDialog({ current, others, other: preset, onClose, onMerged 
               options={others.map((option) => ({ value: option.id, label: option.alike ? `${option.label} (looks the same)` : option.label, detail: option.detail }))}
               placeholder="Choose the other record"
               noun="profiles"
+              disabled={busy}
               id="merge-other"
               onValueChange={(id) => {
                 setKeepId(undefined)
@@ -231,6 +235,11 @@ export function MergeDialog({ current, others, other: preset, onClose, onMerged 
             </div>
           )}
 
+          {dirty && (
+            <p role="alert" className="mt-4 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
+              {labelOf(other)} has edits that are not saved yet. Open it and save or discard them first, so nothing typed is lost in the merge.
+            </p>
+          )}
           {error && (
             <p role="alert" className="mt-4 rounded-md bg-red-50 px-3 py-2 text-sm text-red-800">
               {error}
@@ -241,7 +250,7 @@ export function MergeDialog({ current, others, other: preset, onClose, onMerged 
             <Dialog.Close type="button" disabled={busy} className={button.secondary}>
               Cancel
             </Dialog.Close>
-            <button type="button" onClick={() => void merge()} disabled={!preview || busy} className={`${button.primary} bg-red-600 hover:bg-red-700 focus-visible:outline-red-600`}>
+            <button type="button" onClick={() => void merge()} disabled={!preview || busy || dirty} className={`${button.primary} bg-red-600 hover:bg-red-700 focus-visible:outline-red-600`}>
               {busy ? 'Merging…' : 'Merge and delete the other record'}
             </button>
           </div>

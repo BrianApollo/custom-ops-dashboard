@@ -52,6 +52,8 @@ interface Props {
   suppliers: string[]
   // the other profiles, for merging two records of the same person (likely matches first)
   others: MergeOption[]
+  // profiles with unsaved edits (a merge waits for those to be saved or dropped)
+  unsaved: Set<string>
   // `kept` now holds everything, `removed` is gone
   onMerged: (kept: string, removed: string) => void
   // read this profile again from the server
@@ -129,7 +131,7 @@ const cookieSummary = (cookies: string) => {
 const inputClass =
   'block min-h-9 w-full rounded-md border border-neutral-300 bg-white px-2.5 py-1.5 text-sm outline-none placeholder:text-neutral-400 focus:border-blue-700 focus:ring-1 focus:ring-blue-700'
 
-export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNames, mailboxes, providers, onConnect, connecting, suppliers, others, onMerged, onRefresh }: Props) {
+export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNames, mailboxes, providers, onConnect, connecting, suppliers, others, unsaved, onMerged, onRefresh }: Props) {
   const [merging, setMerging] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const { expire } = useAuth()
@@ -486,8 +488,8 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
                 </button>
               </>
             ) : (
-              <Tip label="Merge with another record of the same profile">
-                <button type="button" aria-label="Merge with another record" disabled={busy} onClick={() => setMerging(true)} className={button.icon}>
+              <Tip label={dirty || receivedDirty ? 'Save or discard your edits first, then merge' : 'Merge with another record of the same profile'}>
+                <button type="button" aria-label="Merge with another record" disabled={busy || dirty || receivedDirty} onClick={() => setMerging(true)} className={button.icon}>
                   <GitMerge className="size-4" />
                 </button>
               </Tip>
@@ -567,6 +569,7 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
           <MergeDialog
             current={{ id: record.id, label: displayName(record), detail: uidOf(record) }}
             others={others}
+            unsaved={unsaved}
             onClose={() => setMerging(false)}
             onMerged={(kept, removed) => {
               setMerging(false)
