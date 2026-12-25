@@ -75,7 +75,8 @@ function AdminInfrastructure() {
   // the token buttons only make sense inside the profile's AdsPower browser; a click asks first
   const [adsPowerAsk, setAdsPowerAsk] = useState<'profile' | 'bm'>()
   // the picture of everything and its links, or the nested list; the choice is remembered
-  const [view, setView] = useState(() => (localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'map'))
+  // the view last chosen; on a narrow screen with nothing chosen yet the list, because the map needs width
+  const [view, setView] = useState(() => (localStorage.getItem(VIEW_KEY) ?? (window.innerWidth < 768 ? 'list' : 'map')) === 'list' ? 'list' : 'map')
   // a click focuses a record: only it and what it is connected to stay on screen
   // `?focus=profile:rec…` (the link from Profile Hub) arrives with that record focused and its details open
   const [arrive] = useState(() => new URLSearchParams(window.location.search).get('focus') ?? undefined)
@@ -270,7 +271,7 @@ function AdminInfrastructure() {
             <h1 className="text-2xl font-semibold tracking-tight">Infrastructure</h1>
             <p className="mt-1 text-sm text-neutral-600">Facebook profiles, their Business Managers, ad accounts, pixels and pages.</p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex max-w-full flex-wrap items-center gap-2">
             <Tip label="Refresh">
               <button onClick={reload} disabled={loading} aria-label="Refresh" className={button.icon}>
                 <RefreshCw className={`size-4 ${loading ? 'animate-spin' : ''}`} />
@@ -289,7 +290,7 @@ function AdminInfrastructure() {
                 </button>
               </Tip>
             )}
-            <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 py-1 pr-1 pl-2.5">
+            <div className="flex max-w-full flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 py-1 pr-1 pl-2.5">
               <span className="flex items-center gap-1 text-xs font-medium text-amber-800" title="Open the profile in AdsPower, open this page there, then press. From any other browser the token of whoever is logged in to Facebook there is stored on the wrong profile.">
                 <TriangleAlert className="size-3.5" />
                 AdsPower only

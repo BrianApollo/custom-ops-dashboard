@@ -445,7 +445,7 @@ export function AddProfile({ existing, onOpen, onClose, onCreated }: Props) {
         </div>
       </div>
 
-      <div ref={boardRef} className={`relative grid items-start gap-6 ${mode === 'manual' ? 'grid-cols-1' : 'grid-cols-2'}`}>
+      <div ref={boardRef} className={`relative grid items-start gap-6 ${mode === 'manual' ? 'grid-cols-1' : 'grid-cols-2 max-lg:min-w-[760px]'}`}>
         <svg ref={wiresRef} className="pointer-events-none absolute inset-0 z-10 size-full overflow-visible" aria-hidden />
 
         {mode === 'map' && (

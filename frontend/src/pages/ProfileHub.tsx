@@ -203,8 +203,9 @@ function Hub() {
             {notice.text}
           </p>
         )}
+        {/* side by side on a wide screen; on a narrow one the list, or the open profile with a way back */}
         <div className="mt-4 flex max-w-[1500px] items-start gap-4">
-          <div className="sticky top-6 h-[calc(100vh-7rem)]">
+          <div className={`sticky top-6 h-[calc(100vh-7rem)] ${selectedId || adding ? 'hidden lg:block' : 'w-full lg:w-auto'}`}>
             <ProfileList
               records={records}
               value={adding ? '' : selectedId}
@@ -215,6 +216,10 @@ function Hub() {
             />
           </div>
 
+          <div className={`min-w-0 flex-1 max-lg:overflow-x-auto ${selectedId || adding ? '' : 'hidden lg:block'}`}>
+          <button type="button" onClick={() => setParams({}, { replace: true })} className={`${button.secondary} mb-3 lg:hidden`}>
+            ← All profiles
+          </button>
           {adding ? (
             <AddProfile
               existing={records}
@@ -253,6 +258,7 @@ function Hub() {
               }}
             />
           )}
+          </div>
         </div>
         </>
       )}

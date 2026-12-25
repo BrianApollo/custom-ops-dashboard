@@ -23,7 +23,7 @@ function MasterProfile({ data, onChanged, onSelect }: Props) {
   const token = master && tokenState(master.record)
 
   return (
-    <div className="ml-auto flex min-w-0 items-center gap-2.5">
+    <div className="ml-auto flex min-w-0 items-center gap-2.5 max-sm:ml-0 max-sm:w-full max-sm:flex-wrap">
       <RoleMark role="Master" className="size-5" />
       <div className="min-w-0">
         <h2 className="text-sm font-semibold">Master profile</h2>

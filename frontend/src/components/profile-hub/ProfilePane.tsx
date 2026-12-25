@@ -476,7 +476,7 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
             </Popover.Portal>
           </Popover.Root>
 
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex flex-wrap items-center gap-2">
             {confirmingDelete ? (
               <>
                 <span className="text-sm text-red-700">Delete this profile for good?</span>
@@ -519,8 +519,21 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
           </div>
         </div>
 
-        <div className="mt-4">{stepper}</div>
+        <div className="mt-4 overflow-x-auto pb-1">{stepper}</div>
 
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+          <Tip label={hasToken ? 'Reads its Business Managers, ad accounts, pixels and pages from Facebook again' : 'No Facebook login is stored yet: add it on Infrastructure, inside the profile’s AdsPower browser'}>
+            <button type="button" disabled={busy || syncing || !hasToken} onClick={() => void syncNow()} className={`${button.secondary} h-8 px-2.5 text-xs`}>
+              <RefreshCw className={`size-3.5 ${syncing ? 'animate-spin' : ''}`} /> {syncing ? 'Syncing…' : 'Sync from Facebook'}
+            </button>
+          </Tip>
+          <Link to={`/infrastructure?focus=profile:${record.id}`} className={`${button.secondary} h-8 px-2.5 text-xs`}>
+            <Network className="size-3.5" /> Show in Infrastructure
+          </Link>
+          <span className="text-xs text-neutral-500">
+            {((record.fields['Linked Ad Accs'] as string[] | undefined) ?? []).length} ad accounts this login can use
+          </span>
+        </div>
         <dl className="mt-4 grid grid-cols-2 gap-x-6 gap-y-3 border-t border-neutral-200 pt-4 text-sm lg:grid-cols-4">
           <div>
             <dt className="text-xs text-neutral-500">Token</dt>
@@ -552,19 +565,6 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
             </dd>
           </div>
         </dl>
-        <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
-          <Tip label={hasToken ? 'Reads its Business Managers, ad accounts, pixels and pages from Facebook again' : 'No Facebook login is stored yet: add it on Infrastructure, inside the profile’s AdsPower browser'}>
-            <button type="button" disabled={busy || syncing || !hasToken} onClick={() => void syncNow()} className={`${button.secondary} h-8 px-2.5 text-xs`}>
-              <RefreshCw className={`size-3.5 ${syncing ? 'animate-spin' : ''}`} /> {syncing ? 'Syncing…' : 'Sync from Facebook'}
-            </button>
-          </Tip>
-          <Link to={`/infrastructure?focus=profile:${record.id}`} className={`${button.secondary} h-8 px-2.5 text-xs`}>
-            <Network className="size-3.5" /> Show in Infrastructure
-          </Link>
-          <span className="text-xs text-neutral-500">
-            {((record.fields['Linked Ad Accs'] as string[] | undefined) ?? []).length} ad accounts this login can use
-          </span>
-        </div>
         {merging && (
           <MergeDialog
             current={{ id: record.id, label: displayName(record), detail: uidOf(record) }}
@@ -580,8 +580,8 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
       </section>
 
       {/* credentials */}
-      <section className="rounded-lg border border-neutral-200 bg-white">
-        <div className={`${COLUMNS} border-b border-neutral-200 px-8 py-2.5`}>
+      <section className="rounded-lg border border-neutral-200 bg-white max-lg:overflow-x-auto">
+        <div className={`${COLUMNS} border-b border-neutral-200 px-8 py-2.5 max-lg:min-w-[640px]`}>
           <div className="min-w-0">{supplierTag}</div>
           <p className="flex items-center gap-1.5 pl-2.5 text-sm font-semibold">
             <Lock className="size-3.5 text-neutral-500" /> Received
@@ -596,7 +596,7 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
           </div>
         </div>
 
-        <div className="py-0.5">
+        <div className="py-0.5 max-lg:min-w-[640px]">
           {group(
             'Facebook login',
             'blue',
@@ -670,7 +670,7 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
 
         {/* only there while something is being edited, or to say what went wrong */}
         {(editing || error || receivedDirty) && (
-        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-neutral-200 px-4 py-3">
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-neutral-200 px-4 py-3 max-lg:sticky max-lg:left-0">
           {error && (
             <p role="alert" className="w-full text-sm text-red-700">
               {error}

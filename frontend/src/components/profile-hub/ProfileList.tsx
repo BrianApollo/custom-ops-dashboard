@@ -122,7 +122,7 @@ export function ProfileList({ records: every, value, onValueChange, onAdd, unsav
   )
 
   return (
-    <aside className="flex h-full min-h-0 w-72 shrink-0 flex-col rounded-lg border border-neutral-200 bg-white">
+    <aside className="flex h-full min-h-0 w-full shrink-0 flex-col rounded-lg border border-neutral-200 bg-white lg:w-72">
       <div className="space-y-2.5 border-b border-neutral-200 p-3">
         <div className="relative">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-neutral-400" />
@@ -145,6 +145,15 @@ export function ProfileList({ records: every, value, onValueChange, onAdd, unsav
           </Tip>
         </div>
         {suppliers.length > 1 && <Select label="Supplier" value={chosen} options={suppliers} onValueChange={setSupplier} className="h-8 w-full" />}
+        {/* the open profile can belong to another supplier than the one chosen: say so, so it is not taken for one of the list */}
+        {chosen !== ANY && value && !records.some((record) => record.id === value) && (
+          <p className="rounded-md bg-amber-50 px-2 py-1.5 text-xs text-amber-900">
+            The profile that is open is not from this supplier.{' '}
+            <button type="button" onClick={() => setSupplier(ANY)} className="font-medium underline underline-offset-2">
+              Show all suppliers
+            </button>
+          </p>
+        )}
         {mailboxes && (emailCount > 0 || emailOnly) && (
           <button
             type="button"

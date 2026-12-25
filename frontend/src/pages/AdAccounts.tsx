@@ -148,7 +148,7 @@ export function AdAccounts() {
   }
 
   const name = (account: Item) => (
-    <th scope="row" className={`${TD} text-left font-medium whitespace-nowrap`}>
+    <th scope="row" className={`${TD} sticky left-0 z-[1] bg-white text-left font-medium whitespace-nowrap`}>
       <span className={isDown(account) ? 'text-red-600 line-through' : ''}>{account.name}</span>
       {account.status && account.status !== 'Active' && <span className={`ml-2 text-xs font-medium ${isDown(account) ? 'text-red-600' : 'text-amber-600'}`}>{account.status}</span>}
       {account.hidden && <span className="ml-2 rounded border border-neutral-300 px-1 text-[10px] font-medium text-neutral-500 uppercase">hidden</span>}
@@ -165,6 +165,7 @@ export function AdAccounts() {
           {ours ? (
             <span className={same ? 'text-emerald-700' : 'font-medium text-red-700'} title={same ? 'Facebook shows the same card' : 'Facebook shows a different card, or none'}>
               {text(ours, 'Name')} · {text(ours, 'Last 4')}
+              {!same && <span className="block text-xs font-medium">not the card Facebook shows</span>}
             </span>
           ) : (
             <span className="text-neutral-400">-</span>
@@ -185,6 +186,7 @@ export function AdAccounts() {
   const checkedCell = (account: Item) => (
     <td className={`${TD} whitespace-nowrap ${stale(account) ? 'font-medium text-amber-600' : 'text-neutral-600'}`} title={stale(account) ? 'Not read from Facebook lately: this row may be old news' : undefined}>
       {checked(account) || 'Not checked yet'}
+      {stale(account) && checked(account) && <span className="block text-xs font-medium">may be out of date</span>}
     </td>
   )
   const spentCell = (account: Item) => (
@@ -207,7 +209,7 @@ export function AdAccounts() {
     <thead>
       <tr className="border-b border-neutral-200">
         {columns.map((column, index) => (
-          <th key={index} scope="col" className={TH}>
+          <th key={index} scope="col" className={`${TH} ${index === 0 ? 'sticky left-0 z-[1] bg-white' : ''}`}>
             {column}
           </th>
         ))}
@@ -416,7 +418,7 @@ export function AdAccounts() {
             localStorage.setItem(TAB_KEY, value)
           }}
           aria-label="Which ad accounts"
-          className="inline-flex rounded-md border border-neutral-300 p-0.5"
+          className="inline-flex max-w-full overflow-x-auto rounded-md border border-neutral-300 p-0.5 whitespace-nowrap"
         >
           {SECTIONS.map(({ key, label }) => (
             <ToggleGroup.Item key={key} value={key} className="rounded px-3 py-1 text-sm text-neutral-600 data-[state=on]:bg-blue-700 data-[state=on]:font-medium data-[state=on]:text-white">
