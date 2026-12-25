@@ -5,7 +5,7 @@ import { getTable } from '../data/registry'
 import { appendLinkStatement, linkStatements } from '../data/write'
 import { auditStatement } from '../lib/audit'
 import { batch, IN_LIST, list, nowIso, rows, sql } from '../lib/d1'
-import { invalid, notFound } from '../lib/errors'
+import { ApiError, invalid, notFound } from '../lib/errors'
 import { FacebookClient, type FbObject } from '../lib/facebook'
 import { recordId } from '../lib/ids'
 import { withCredential } from './credentials'
@@ -172,8 +172,13 @@ async function syncWithToken(profileId: string, actorId: string | null) {
     const [businesses, pages, accounts] = await Promise.all([
       client.list('me/businesses', { fields: 'id,name,verification_status,permitted_roles', limit: 100 }),
       client.list('me/accounts', { fields: 'id,name,is_published,fan_count,link', limit: 100 }),
-      client.list('me/adaccounts', { fields: ACCOUNT_FIELDS, limit: 200 }),
+      // the profile's own links are replaced with this list, so only a whole one will do
+      client.list('me/adaccounts', { fields: ACCOUNT_FIELDS, limit: 200 }, { whole: true }),
     ])
+    // ...and every line of it must name an ad account, before anything is written from it
+    if (accounts.some((a) => !/^\d+$/.test(fbAccountId(a)))) {
+      throw new ApiError(502, 'facebook_error', 'Facebook listed an ad account without an id; the ad accounts were left as they were')
+    }
     // a business manager whose lists cannot be read keeps the links it had
     const bmLists = (
       await Promise.all(

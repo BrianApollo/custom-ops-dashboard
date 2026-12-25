@@ -353,9 +353,13 @@ export function buildTree(data: Data, search: string, showAll: boolean, focus?: 
       return own || node.adAccounts.length || node.pixels.length ? [node] : []
     })
 
+  // the ad accounts that sit under a profile on screen. One whose only profile is not shown (banned, hidden)
+  // is not lost with it: it stays in the unlinked list below, where it was before profiles had this link.
+  const underProfile = new Set<string>()
   const profiles = data.profiles.filter(shown).flatMap((profile) => {
     const own = hit(profile)
     const direct = directAccounts(data, profile).filter(shown)
+    for (const account of direct) underProfile.add(account.key)
     const node: ProfileNode = {
       item: profile,
       bms: bmNodes(linked(data, profile, 'bm'), own),
@@ -366,7 +370,7 @@ export function buildTree(data: Data, search: string, showAll: boolean, focus?: 
     return own || node.bms.length || node.adAccounts.length || node.pixels.length || node.pages.length ? [node] : []
   })
 
-  const alone = (items: Item[], ...parents: Kind[]) => items.filter((item) => parents.every((parent) => linked(data, item, parent).length === 0))
+  const alone = (items: Item[], parent: Kind) => items.filter((item) => linked(data, item, parent).length === 0)
   const owns = (bm: Item) =>
     ['Ad Accounts', 'Owned Pixels'].some((field) => ((bm.record.fields[field] as string[] | undefined) ?? []).length > 0)
   const unlinked = {
@@ -375,7 +379,7 @@ export function buildTree(data: Data, search: string, showAll: boolean, focus?: 
       alone(data.bms, 'profile').filter((bm) => linked(data, bm, 'adAccount').length > 0 || !owns(bm)),
       false,
     ),
-    adAccounts: leaves(alone(data.adAccounts, 'bm', 'profile'), false),
+    adAccounts: leaves(alone(data.adAccounts, 'bm').filter((account) => !underProfile.has(account.key)), false),
     pixels: leaves(alone(data.pixels, 'adAccount'), false),
     pages: leaves(alone(data.pages, 'profile'), false),
   }

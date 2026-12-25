@@ -160,16 +160,25 @@ export class FacebookClient {
   get = (path: string, params: Params = {}) => this.call('GET', path, params)
   post = (path: string, params: Params = {}) => this.call('POST', path, params)
 
-  // every item of a list, following the cursor to the end
-  async list(path: string, params: Params = {}) {
+  // every item of a list, following the cursor to the end.
+  // `whole: true` is for a caller that replaces what is stored with the answer: an answer that may not be the
+  // whole list is refused (a page with no list in it, a next page with no cursor to reach it, or more pages
+  // than are read), so a short read is never taken to mean "the rest is gone".
+  async list(path: string, params: Params = {}, { whole = false } = {}) {
+    const partial = () => new ApiError(502, 'facebook_error', `Facebook did not give the whole list for ${path}; nothing was replaced`)
     const items: FbObject[] = []
     let after: string | undefined
     for (let page = 0; page < MAX_PAGES; page++) {
       const body = await this.get(path, after ? { ...params, after } : params)
+      if (whole && !Array.isArray(body.data)) throw partial()
       items.push(...((body.data as FbObject[] | undefined) ?? []))
       after = body.paging?.next ? body.paging.cursors?.after : undefined
-      if (!after) break
+      if (!after) {
+        if (whole && body.paging?.next) throw partial()
+        return items
+      }
     }
+    if (whole) throw partial()
     return items
   }
 

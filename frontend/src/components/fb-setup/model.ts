@@ -85,7 +85,8 @@ export const profileHasPage = (profile: Item, page: Item) => ids(profile, 'Linke
 
 // Reach, whatever the route (Jay, 2026-12-24): the profile sits in some business, in this setup or not, that holds
 // the ad account. Worked out from the stored links, so an employee who was never assigned the account still
-// shows as reaching it; the sync knows the true list (`me/adaccounts`) but does not store it yet.
+// shows as reaching it. Since 2026-12-25 the sync stores the true list (`Linked Ad Accs` on the profile, see
+// DEV_GUIDE section 12); this page does not read it yet, so a profile that uses an account directly still shows a cross here.
 export const reaches = (profile: Item, account: Item) => {
   const mine = new Set(ids(profile, 'Linked BM'))
   return [...ids(account, 'Linked BM'), ...ids(account, 'Owner BM')].some((bm) => mine.has(bm))
