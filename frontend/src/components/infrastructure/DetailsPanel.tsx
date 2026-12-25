@@ -1,11 +1,12 @@
-import { Check, Copy, ExternalLink, Eye, EyeOff, KeyRound, LogIn, Pencil, RefreshCw, ShieldCheck, Star, X } from 'lucide-react'
+import { Check, ChevronDown, Copy, ExternalLink, Eye, EyeOff, IdCard, KeyRound, LogIn, Pencil, RefreshCw, ShieldCheck, Star, X } from 'lucide-react'
 import { Dialog, Label } from 'radix-ui'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { Link } from 'react-router'
 import { useAuth } from '../../auth'
 import { api, ApiError, text } from '../../lib/api'
 import { button, input, Tip } from '../ui'
 import type { ConnectResult, FacebookLogin } from './facebookLogin'
-import { daysUntil, KINDS, linked, ownerOf, RELATED, tokenState, when, type Data, type Item } from './model'
+import { daysUntil, isLive, KINDS, linked, ownerOf, RELATED, tokenState, when, type Data, type Item, type Kind } from './model'
 import { ItemBadges, ItemButton } from './parts'
 
 interface Notice {
@@ -77,6 +78,54 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
       <h3 className="text-sm font-semibold">{title}</h3>
       <div className="mt-2 space-y-3">{children}</div>
     </section>
+  )
+}
+
+// A section that stays shut until it is asked for: the tools that are rarely needed (token tools, Master Profile),
+// so the sidebar opens on what the record is and what it is linked to (Jay, 2026-12-26).
+function Fold({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <section className="border-t border-neutral-200 pt-3">
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full items-center justify-between gap-2 rounded text-left text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700">
+        <span>
+          {title}
+          {hint && <span className="ml-2 font-normal text-neutral-500">{hint}</span>}
+        </span>
+        <ChevronDown className={`size-4 shrink-0 text-neutral-500 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && <div className="mt-3 space-y-3">{children}</div>}
+    </section>
+  )
+}
+
+// The records of one kind linked to the open one. It opens on the ones in use; the dead, disabled and hidden
+// ones are counted and one press away, so a profile with 68 ad accounts does not open as a wall of dead ones.
+function Related({ data, item, kind, onSelect }: { data: Data; item: Item; kind: Kind; onSelect: (key: string) => void }) {
+  const [all, setAll] = useState(false)
+  const items = linked(data, item, kind)
+  const live = items.filter((other) => !other.hidden && isLive(other))
+  const rest = items.length - live.length
+  const shown = all ? items : live
+  return (
+    <Section title={`${KINDS[kind].plural} (${live.length})`}>
+      {shown.length ? (
+        <ul className="-mx-2 space-y-0.5">
+          {shown.map((other) => (
+            <li key={other.key}>
+              <ItemButton data={data} item={other} onSelect={onSelect} />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-sm text-neutral-500">{items.length ? 'None in use.' : 'None linked.'}</p>
+      )}
+      {rest > 0 && (
+        <button type="button" onClick={() => setAll(!all)} aria-expanded={all} className="text-xs font-medium text-neutral-600 underline underline-offset-2 hover:text-neutral-900">
+          {all ? 'Hide' : 'Show'} {rest} dead, disabled or hidden
+        </button>
+      )}
+    </Section>
   )
 }
 
@@ -433,7 +482,18 @@ function Details({ item, data, onClose, onSelect, onChanged, facebook, connect, 
 
         {item.kind === 'profile' && token && (
           <>
-            <Section title="Facebook token">
+            <div className="flex flex-wrap gap-2">
+              <Tip label="Reads this profile’s Business Managers, ad accounts, pixels and pages from Facebook again. Links Facebook no longer lists are removed; no record is deleted.">
+                {action('sync', 'Sync from Facebook', 'Syncing…', <RefreshCw className={`size-4 ${busy === 'sync' ? 'animate-spin' : ''}`} />, sync, !hasToken)}
+              </Tip>
+              <Link to={`/profile-hub?profile=${item.id}`} className={button.secondary}>
+                <IdCard className="size-4" />
+                Open in Profile Hub
+              </Link>
+            </div>
+            {!hasToken && <p className="text-xs text-neutral-500">No Facebook login is stored, so there is nothing to sync with. Add it under Token tools.</p>}
+
+            <Fold title="Token tools" hint={hasToken ? undefined : 'no login stored'}>
               <p className="text-sm text-neutral-700">{token.detail}</p>
               <div className="flex flex-wrap gap-2">
                 <Tip label="Asks Facebook who the token belongs to. Changes nothing.">
@@ -453,20 +513,10 @@ function Details({ item, data, onClose, onSelect, onChanged, facebook, connect, 
                 <p className="mt-1.5 text-xs font-medium text-amber-800">
                   Only press this inside the profile’s own AdsPower browser. From any other browser the token of whoever is logged in there gets stored instead.
                 </p>
-                <p className="mt-1 text-xs text-neutral-500">The new token is stored on the profile whose Facebook id or name matches the login.</p>
               </div>
-            </Section>
+            </Fold>
 
-            <Section title="Sync from Facebook">
-              <p className="text-sm text-neutral-700">
-                Reads this profile’s Business Managers, ad accounts, pixels and pages from Facebook and updates the lists. A Business Manager’s
-                links to ad accounts, and an ad account’s links to pixels, that Facebook no longer lists are removed; no record is deleted.
-              </p>
-              {action('sync', 'Sync from Facebook', 'Syncing…', <RefreshCw className={`size-4 ${busy === 'sync' ? 'animate-spin' : ''}`} />, sync, !hasToken)}
-              {!hasToken && <p className="text-xs text-neutral-500">Connect a Facebook login first: there is no token to sync with.</p>}
-            </Section>
-
-            <Section title="Master Profile">
+            <Fold title="Master Profile" hint={isMaster ? 'this profile' : undefined}>
               {isMaster ? (
                 <p className="text-sm text-neutral-700">This is the Master Profile. Scheduled actions, rules and anything not tied to a profile use its token.</p>
               ) : confirmingMaster ? (
@@ -487,12 +537,12 @@ function Details({ item, data, onClose, onSelect, onChanged, facebook, connect, 
                   {!hasToken && <p className="text-xs text-neutral-500">This profile has no token, so scheduled work would fail until one is connected.</p>}
                 </>
               )}
-            </Section>
+            </Fold>
           </>
         )}
 
         {item.kind === 'bm' && (
-          <Section title="System user token">
+          <Fold title="System user token" hint={hasToken ? 'stored' : 'none stored'}>
             <p className="text-sm text-neutral-700">
               {hasToken ? `A token is stored${systemUserCreated ? `, saved ${systemUserCreated}` : ''}.` : 'No token is stored.'} It is only shown when asked for.
             </p>
@@ -557,27 +607,12 @@ function Details({ item, data, onClose, onSelect, onChanged, facebook, connect, 
                 </div>
               </form>
             )}
-          </Section>
+          </Fold>
         )}
 
-        {RELATED[item.kind].map((kind) => {
-          const items = linked(data, item, kind)
-          return (
-            <Section key={kind} title={`${KINDS[kind].plural} (${items.length})`}>
-              {items.length ? (
-                <ul className="-mx-2 space-y-0.5">
-                  {items.map((other) => (
-                    <li key={other.key}>
-                      <ItemButton data={data} item={other} onSelect={onSelect} />
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-sm text-neutral-500">None linked.</p>
-              )}
-            </Section>
-          )
-        })}
+        {RELATED[item.kind].map((kind) => (
+          <Related key={kind} data={data} item={item} kind={kind} onSelect={onSelect} />
+        ))}
       </div>
 
       <footer className="flex items-center justify-between gap-2 border-t border-neutral-200 px-5 py-3">

@@ -5,7 +5,7 @@ import { useAuth } from '../auth'
 import type { Mailbox, ProviderId, ProviderInfo } from '../components/emails/model'
 import { AddProfile } from '../components/profile-hub/AddProfile'
 import { indexMailboxes } from '../components/profile-hub/EmailStatus'
-import { F, LIST_FIELDS } from '../components/profile-hub/model'
+import { displayName, F, LIST_FIELDS, uidOf } from '../components/profile-hub/model'
 import { ProfileList } from '../components/profile-hub/ProfileList'
 import { ProfilePane, type Draft } from '../components/profile-hub/ProfilePane'
 import { button, Tip } from '../components/ui'
@@ -140,6 +140,28 @@ function Hub() {
     list.reload()
   }
 
+  // The other records the open one could be merged with: the ones that look like the same person first
+  // (same name, or the same UID), then the rest by name.
+  const others = useMemo(() => {
+    const plain = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '')
+    const open = records.find((item) => item.id === selectedId)
+    const alike = (item: ApiRecord) => Boolean(open) && ((plain(text(item, F.name)) !== '' && plain(text(item, F.name)) === plain(text(open!, F.name))) || (uidOf(item) !== '' && uidOf(item) === uidOf(open!)))
+    return records
+      .filter((item) => item.id !== selectedId)
+      .sort((a, b) => Number(alike(b)) - Number(alike(a)) || displayName(a).localeCompare(displayName(b)))
+      .map((item) => ({ id: item.id, label: displayName(item), detail: uidOf(item), alike: alike(item) }))
+  }, [records, selectedId])
+
+  // after a merge: the removed record is dropped here, the kept one is read again and opened
+  function merged(kept: string, removed: string) {
+    setDetails((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== removed && key !== kept)))
+    setDrafts((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== removed)))
+    setNotice({ tone: 'good', text: 'Merged: one record now holds everything, and the other is gone.' })
+    setParams({ profile: kept }, { replace: true })
+    setVersion((v) => v + 1)
+    list.reload()
+  }
+
   function refresh() {
     setDetails({})
     setVersion((v) => v + 1)
@@ -184,6 +206,8 @@ function Hub() {
 
           {adding ? (
             <AddProfile
+              existing={records}
+              onOpen={(id) => setParams({ profile: id }, { replace: true })}
               onClose={() => setParams(selectedId ? { profile: selectedId } : {}, { replace: true })}
               onCreated={(id) => {
                 list.reload()
@@ -209,6 +233,12 @@ function Hub() {
               onConnect={connect}
               connecting={connecting}
               suppliers={supplierNames}
+              others={others}
+              onMerged={merged}
+              onRefresh={() => {
+                setVersion((v) => v + 1)
+                list.reload()
+              }}
             />
           )}
         </div>

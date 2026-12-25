@@ -9,7 +9,8 @@ import type { WritePlan } from './write'
 
 export const RECEIVED_COLUMNS = ['original_data', 'received_locked_at']
 
-const parse = (raw: unknown): Record<string, string> => {
+// the delivered values of a record: the keys that hold something
+export const receivedValues = (raw: unknown): Record<string, string> => {
   if (typeof raw !== 'string' || !raw.trim()) return {}
   try {
     const parsed: unknown = JSON.parse(raw)
@@ -29,8 +30,8 @@ export function lockReceived(plan: WritePlan, lockedAt: unknown, stored: unknown
   }
   if ('received_locked_at' in plan.columns) throw forbidden('The received data is locked and cannot be changed', 'Original Data')
   // locked: only blank keys may be added; every delivered value must stay as it is
-  const before = parse(stored)
-  const after = parse(plan.columns.original_data)
+  const before = receivedValues(stored)
+  const after = receivedValues(plan.columns.original_data)
   for (const [key, value] of Object.entries(before)) {
     if (after[key] !== value) throw forbidden(`The received ${key} is locked and cannot be changed`, 'Original Data')
   }

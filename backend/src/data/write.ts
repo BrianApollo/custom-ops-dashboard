@@ -169,7 +169,7 @@ export function planWrite(meta: TableMeta, input: unknown, user: AuthUser, own?:
   return plan
 }
 
-const otherPosition = (field: Junction) => `position_in_${field.otherColumn.replace(/_id$/, '')}`
+export const otherPosition = (field: Junction) => `position_in_${field.otherColumn.replace(/_id$/, '')}`
 
 // Makes the junction rows for one record match `ids`, in that order. A link
 // that already exists keeps its place in the other record's list; a new one

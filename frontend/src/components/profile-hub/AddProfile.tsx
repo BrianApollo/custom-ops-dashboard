@@ -1,9 +1,9 @@
 import { Globe, GripVertical, Link2, Mail, Pencil, Settings, Shield, User, X, type LucideIcon } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent } from 'react'
 import { useAuth } from '../../auth'
-import { api, ApiError, type ApiRecord } from '../../lib/api'
+import { api, ApiError, text, type ApiRecord } from '../../lib/api'
 import { button } from '../ui'
-import { F } from './model'
+import { displayName, F } from './model'
 import {
   ADD_FIELDS,
   ADD_GROUPS,
@@ -31,6 +31,10 @@ import {
 // most, so nothing is ever duplicated. The form can also be typed in by hand.
 
 interface Props {
+  // the profiles already in the hub, to say so before the same one is added twice
+  existing: ApiRecord[]
+  // open one of them instead
+  onOpen: (id: string) => void
   onClose: () => void
   onCreated: (id: string) => void
 }
@@ -42,7 +46,7 @@ const tint = (hue: string, pct: number) => `color-mix(in srgb, ${hue} ${pct}%, #
 type Conn = Partial<Record<AddKey, number>>
 type Typed = Partial<Record<AddKey, string>>
 
-export function AddProfile({ onClose, onCreated }: Props) {
+export function AddProfile({ existing, onOpen, onClose, onCreated }: Props) {
   const { expire } = useAuth()
   const [mode, setMode] = useState<'map' | 'manual'>('map')
   const [pasted, setPasted] = useState('')
@@ -241,6 +245,15 @@ export function AddProfile({ onClose, onCreated }: Props) {
   const unused = parts.filter((part) => fieldOfPart(part.index) === undefined)
   const ready = missing.length === 0 && invalid.length === 0 && !busy
   const niceName = (key: AddKey) => (['Email', 'Password'].includes(ADD_FIELDS[key].label) ? `${ADD_FIELDS[key].group} ${ADD_FIELDS[key].label.toLowerCase()}` : ADD_FIELDS[key].label)
+
+  // A profile already in the hub with this UID, or with this exact name: most likely the same person. Adding it
+  // again would make a second record that has to be merged later, so it is pointed out first (it does not block).
+  const already = (() => {
+    const uid = value('uid').trim()
+    const name = value('name').trim().toLowerCase()
+    if (!uid && !name) return undefined
+    return existing.find((item) => (uid !== '' && [F.fbUid, F.uid, F.profileId].some((field) => text(item, field) === uid)) || (name !== '' && text(item, F.name).trim().toLowerCase() === name))
+  })()
 
   // ---- save ----
   async function add() {
@@ -559,6 +572,17 @@ export function AddProfile({ onClose, onCreated }: Props) {
           )}
           {addedCount > 0 && ` · ${addedCount} added`}
         </span>
+        {already && (
+          <p role="alert" className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            <span>
+              A profile with this {text(already, F.name).trim().toLowerCase() === value('name').trim().toLowerCase() && value('name').trim() ? 'name' : 'UID'} is already in the hub:{' '}
+              <strong className="font-semibold">{displayName(already)}</strong>. Adding it again makes a second record.
+            </span>
+            <button type="button" onClick={() => onOpen(already.id)} className="font-medium underline underline-offset-2">
+              Open it instead
+            </button>
+          </p>
+        )}
         {error && (
           <p role="alert" className="w-full text-sm text-red-700">
             {error}

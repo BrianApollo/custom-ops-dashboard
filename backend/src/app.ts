@@ -12,6 +12,7 @@ import { errorHandler, notFound } from './lib/errors'
 import { actionsRouter } from './routes/actions'
 import { campaignsRouter } from './routes/campaigns'
 import { cardsRouter } from './routes/cards'
+import { profilesRouter } from './routes/profiles'
 import { dashboardRouter } from './routes/dashboard'
 import { forwardersRouter } from './routes/forwarders'
 import { healthRouter } from './routes/health'
@@ -73,6 +74,7 @@ api.use(videosRouter)
 api.use(imagesRouter)
 api.use(overviewRouter)
 api.use(cardsRouter)
+api.use(profilesRouter)
 api.use(emailsRouter)
 api.use('/import', importRouter)
 api.use('/facebook', facebookRouter)

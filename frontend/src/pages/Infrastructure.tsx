@@ -10,7 +10,8 @@ import { ProfileRoles } from '../components/infrastructure/MasterProfile'
 import { buildTree, isDeadProfile, isLive, itemKey, needsCheck, KINDS, relatedKeys, useInfrastructure, type Item, type Kind } from '../components/infrastructure/model'
 import { Tree } from '../components/infrastructure/Tree'
 import { button, Tip } from '../components/ui'
-import { api, ApiError } from '../lib/api'
+import { MergeDialog } from '../components/profile-hub/MergeDialog'
+import { api, ApiError, text } from '../lib/api'
 
 const LISTS: { kind: Kind; list: 'profiles' | 'bms' | 'adAccounts' | 'pages' | 'pixels' }[] = [
   { kind: 'profile', list: 'profiles' },
@@ -74,9 +75,13 @@ function AdminInfrastructure() {
   // the picture of everything and its links, or the nested list; the choice is remembered
   const [view, setView] = useState(() => (localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'map'))
   // a click focuses a record: only it and what it is connected to stay on screen
-  const [focusKey, setFocusKey] = useState<string>()
+  // `?focus=profile:rec…` (the link from Profile Hub) arrives with that record focused and its details open
+  const [arrive] = useState(() => new URLSearchParams(window.location.search).get('focus') ?? undefined)
+  const [focusKey, setFocusKey] = useState<string | undefined>(arrive)
+  // a record made by Add Profile Token that may be a hub entry's twin: which hub entry to merge it with
+  const [mergeWith, setMergeWith] = useState<string>()
   // the record opened with More info, in the sidebar
-  const [detailsKey, setDetailsKey] = useState<string>()
+  const [detailsKey, setDetailsKey] = useState<string | undefined>(arrive)
   // bumped by the menu's Sync, which the sidebar then runs
   const [syncRequest, setSyncRequest] = useState<number>()
   const [actionError, setActionError] = useState<string>()
@@ -143,6 +148,11 @@ function AdminInfrastructure() {
 
   // The login popup, then the server swaps the short-lived token for a stored
   // long-lived one. Facebook decides who logged in, so the server picks the profile.
+  // hub entries that have no Facebook login stored: the ones a new login could belong to
+  const noLogin = (data?.profiles ?? [])
+    .filter((profile) => !profile.record.fields.hasToken && !isDeadProfile(profile) && profile.id !== connected?.result?.profileId)
+    .map((profile) => ({ id: profile.id, label: profile.name === 'Unnamed' ? text(profile.record, 'Profile Email').split('@')[0] || 'Unnamed' : profile.name, detail: profile.fbId }))
+
   async function connect() {
     const shortLivedToken = await facebook.login()
     const result = await api<ConnectResult>('/facebook/connect', { method: 'POST', body: { shortLivedToken } })
@@ -306,6 +316,38 @@ function AdminInfrastructure() {
           The token is stored and expires on {connected.result.tokenExpiresOn}. Sync the profile to load its Business Managers, ad accounts, pixels
           and pages.
         </p>
+      )}
+      {/* A login that matched no record made a new one. If the profile was already typed into Profile Hub, that
+          entry is still there without a login: offer to make the two one before a duplicate is left behind. */}
+      {connected?.result?.created && data && noLogin.length > 0 && data.byKey.has(itemKey('profile', connected.result.profileId)) && (
+        <div role="alert" className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          <p>
+            Was <strong className="font-semibold">{connected.result.name}</strong> already added in Profile Hub? These entries have no Facebook login yet. If it is one
+            of them, merge it now so the profile is not in twice:
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {noLogin.map((profile) => (
+              <button key={profile.id} onClick={() => setMergeWith(profile.id)} className={button.secondary}>
+                {profile.label}
+                {profile.detail ? <span className="text-neutral-500"> · {profile.detail}</span> : null}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {mergeWith && connected?.result && (
+        <MergeDialog
+          current={{ id: connected.result.profileId, label: connected.result.name }}
+          others={noLogin}
+          other={mergeWith}
+          onClose={() => setMergeWith(undefined)}
+          onMerged={(kept) => {
+            setMergeWith(undefined)
+            setConnected(undefined)
+            setDetailsKey(itemKey('profile', kept))
+            reload()
+          }}
+        />
       )}
 
       {systemUser?.error && (

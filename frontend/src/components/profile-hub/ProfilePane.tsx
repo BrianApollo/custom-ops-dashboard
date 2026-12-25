@@ -1,11 +1,13 @@
-import { Check, ChevronDown, CircleAlert, Clock, Copy, Globe, KeyRound, LifeBuoy, Lock, Mail, Pencil, Tag, Trash2, type LucideIcon } from 'lucide-react'
+import { Check, ChevronDown, CircleAlert, Clock, Copy, GitMerge, Globe, KeyRound, LifeBuoy, Lock, Mail, Network, Pencil, RefreshCw, Tag, Trash2, type LucideIcon } from 'lucide-react'
 import { Popover } from 'radix-ui'
 import { useEffect, useState, type ReactNode } from 'react'
+import { Link } from 'react-router'
 import { useAuth } from '../../auth'
 import { api, ApiError, text, type ApiRecord } from '../../lib/api'
 import type { ProviderId, ProviderInfo } from '../emails/model'
 import { button, Select, StatusBadge, Tip } from '../ui'
 import { EmailStatus, type MailboxIndex } from './EmailStatus'
+import { MergeDialog, type MergeOption } from './MergeDialog'
 import {
   displayName,
   F,
@@ -48,6 +50,12 @@ interface Props {
   connecting: boolean
   // supplier names already in use, offered when tagging a profile
   suppliers: string[]
+  // the other profiles, for merging two records of the same person (likely matches first)
+  others: MergeOption[]
+  // `kept` now holds everything, `removed` is gone
+  onMerged: (kept: string, removed: string) => void
+  // read this profile again from the server
+  onRefresh: () => void
 }
 
 // One colour per group of credentials, so the page reads as four blocks
@@ -121,7 +129,9 @@ const cookieSummary = (cookies: string) => {
 const inputClass =
   'block min-h-9 w-full rounded-md border border-neutral-300 bg-white px-2.5 py-1.5 text-sm outline-none placeholder:text-neutral-400 focus:border-blue-700 focus:ring-1 focus:ring-blue-700'
 
-export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNames, mailboxes, providers, onConnect, connecting, suppliers }: Props) {
+export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNames, mailboxes, providers, onConnect, connecting, suppliers, others, onMerged, onRefresh }: Props) {
+  const [merging, setMerging] = useState(false)
+  const [syncing, setSyncing] = useState(false)
   const { expire } = useAuth()
   const [busy, setBusy] = useState(false)
   // the Current column is read-only until Edit is pressed, so nothing is changed by accident
@@ -205,6 +215,23 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
       else setError((err as Error).message)
       setBusy(false)
       setConfirmingDelete(false)
+    }
+  }
+
+  // The same sync Infrastructure runs: it reads this profile's Business Managers, ad accounts, pixels and pages
+  // from Facebook again, and this page then shows what was stored.
+  async function syncNow() {
+    setSyncing(true)
+    setError(undefined)
+    try {
+      await api(`/facebook/profiles/${record.id}/sync`, { method: 'POST' })
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) expire()
+      else setError(`Could not sync from Facebook: ${(err as Error).message}`)
+    } finally {
+      setSyncing(false)
+      // also after a failure: a login Facebook refused is marked on the profile
+      onRefresh()
     }
   }
 
@@ -459,6 +486,13 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
                 </button>
               </>
             ) : (
+              <Tip label="Merge with another record of the same profile">
+                <button type="button" aria-label="Merge with another record" disabled={busy} onClick={() => setMerging(true)} className={button.icon}>
+                  <GitMerge className="size-4" />
+                </button>
+              </Tip>
+            )}
+            {confirmingDelete ? null : (
               <Tip label="Delete profile">
                 <button type="button" aria-label="Delete profile" disabled={busy} onClick={() => setConfirmingDelete(true)} className={`${button.icon} hover:text-red-700`}>
                   <Trash2 className="size-4" />
@@ -516,6 +550,30 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
             </dd>
           </div>
         </dl>
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+          <Tip label={hasToken ? 'Reads its Business Managers, ad accounts, pixels and pages from Facebook again' : 'No Facebook login is stored yet: add it on Infrastructure, inside the profile’s AdsPower browser'}>
+            <button type="button" disabled={busy || syncing || !hasToken} onClick={() => void syncNow()} className={`${button.secondary} h-8 px-2.5 text-xs`}>
+              <RefreshCw className={`size-3.5 ${syncing ? 'animate-spin' : ''}`} /> {syncing ? 'Syncing…' : 'Sync from Facebook'}
+            </button>
+          </Tip>
+          <Link to={`/infrastructure?focus=profile:${record.id}`} className={`${button.secondary} h-8 px-2.5 text-xs`}>
+            <Network className="size-3.5" /> Show in Infrastructure
+          </Link>
+          <span className="text-xs text-neutral-500">
+            {((record.fields['Linked Ad Accs'] as string[] | undefined) ?? []).length} ad accounts this login can use
+          </span>
+        </div>
+        {merging && (
+          <MergeDialog
+            current={{ id: record.id, label: displayName(record), detail: uidOf(record) }}
+            others={others}
+            onClose={() => setMerging(false)}
+            onMerged={(kept, removed) => {
+              setMerging(false)
+              onMerged(kept, removed)
+            }}
+          />
+        )}
       </section>
 
       {/* credentials */}
