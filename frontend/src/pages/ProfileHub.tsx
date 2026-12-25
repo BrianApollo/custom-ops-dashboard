@@ -36,6 +36,8 @@ function Hub() {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   // the same for blank Received values being typed in
   const [receivedDrafts, setReceivedDrafts] = useState<Record<string, Received>>({})
+  // profiles whose Received values are being saved right now: their boxes stay locked until the answer is in
+  const [receivedSaving, setReceivedSaving] = useState<Set<string>>(new Set())
   // Add profile holds something typed or pasted: leaving it asks first
   const [addDirty, setAddDirty] = useState(false)
   const leaveAdd = () => !adding || !addDirty || window.confirm('Leave Add profile? What you typed or pasted there is not saved.')
@@ -264,6 +266,15 @@ function Hub() {
               draft={drafts[record.id] ?? {}}
               onDraft={(update) => setDrafts((current) => ({ ...current, [record.id]: update(current[record.id] ?? {}) }))}
               receivedDraft={receivedDrafts[record.id] ?? {}}
+              receivedSaving={receivedSaving.has(record.id)}
+              onReceivedSaving={(saving) =>
+                setReceivedSaving((current) => {
+                  const next = new Set(current)
+                  if (saving) next.add(record.id)
+                  else next.delete(record.id)
+                  return next
+                })
+              }
               onReceivedDraft={(update) => setReceivedDrafts((current) => ({ ...current, [record.id]: update(current[record.id] ?? {}) }))}
               onSaved={stored}
               onDeleted={removed}

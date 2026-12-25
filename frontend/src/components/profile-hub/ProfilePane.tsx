@@ -41,6 +41,9 @@ interface Props {
   // blank Received values being typed in; held by the page so they are still there after another profile was looked at
   receivedDraft: Received
   onReceivedDraft: (update: (draft: Received) => Received) => void
+  // a save of Received values for this profile is on its way (held by the page: it outlives leaving and reopening the profile)
+  receivedSaving: boolean
+  onReceivedSaving: (saving: boolean) => void
   // the record as stored after a write
   onSaved: (record: ApiRecord) => void
   // the profile was deleted on the server
@@ -134,7 +137,7 @@ const cookieSummary = (cookies: string) => {
 const inputClass =
   'block min-h-9 w-full rounded-md border border-neutral-300 bg-white px-2.5 py-1.5 text-sm outline-none placeholder:text-neutral-400 focus:border-blue-700 focus:ring-1 focus:ring-blue-700'
 
-export function ProfilePane({ record, draft, onDraft, receivedDraft, onReceivedDraft: setReceivedDraft, onSaved, onDeleted, linkNames, mailboxes, providers, onConnect, connecting, suppliers, others, unsaved, onMerged, onRefresh }: Props) {
+export function ProfilePane({ record, draft, onDraft, receivedDraft, onReceivedDraft: setReceivedDraft, receivedSaving, onReceivedSaving, onSaved, onDeleted, linkNames, mailboxes, providers, onConnect, connecting, suppliers, others, unsaved, onMerged, onRefresh }: Props) {
   const [merging, setMerging] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const { expire } = useAuth()
@@ -200,8 +203,10 @@ export function ProfilePane({ record, draft, onDraft, receivedDraft, onReceivedD
   // only keys that are blank today are sent; the server keeps every delivered value as it is
   async function saveReceived() {
     const added = Object.fromEntries(Object.entries(receivedDraft).filter(([key, v]) => v && v.trim() && !received[key as ReceivedKey]).map(([key, v]) => [key, v!.trim()]))
-    if (Object.keys(added).length === 0) return
-    if (await patch({ [F.original]: JSON.stringify({ ...received, ...added }, null, 2) })) {
+    if (Object.keys(added).length === 0 || receivedSaving) return
+    onReceivedSaving(true)
+    const saved = await patch({ [F.original]: JSON.stringify({ ...received, ...added }, null, 2) }).finally(() => onReceivedSaving(false))
+    if (saved) {
       // only what was sent and not typed over since (the pane may have been left and reopened while the save was on its way)
       setReceivedDraft((before) => Object.fromEntries(Object.entries(before).filter(([key, value]) => !(key in added && (added as Record<string, string>)[key] === value?.trim()))))
       if (!dirty) setEditing(false)
@@ -259,9 +264,9 @@ export function ProfilePane({ record, draft, onDraft, receivedDraft, onReceivedD
       // nothing was delivered: blank until Edit is pressed
       <span className="min-h-7 flex-1" />
     ) : multiline ? (
-      <textarea rows={2} value={receivedDraft[key] ?? ''} placeholder="Not supplied · locks once saved" disabled={busy} onChange={(e) => setReceivedDraft((before) => ({ ...before, [key]: e.target.value }))} className={`${inputClass} ${MONO}`} />
+      <textarea rows={2} value={receivedDraft[key] ?? ''} placeholder="Not supplied · locks once saved" disabled={busy || receivedSaving} onChange={(e) => setReceivedDraft((before) => ({ ...before, [key]: e.target.value }))} className={`${inputClass} ${MONO}`} />
     ) : (
-      <input value={receivedDraft[key] ?? ''} autoComplete="off" placeholder="Not supplied · locks once saved" disabled={busy} onChange={(e) => setReceivedDraft((before) => ({ ...before, [key]: e.target.value }))} className={`${inputClass} ${mono ? MONO : ''}`} />
+      <input value={receivedDraft[key] ?? ''} autoComplete="off" placeholder="Not supplied · locks once saved" disabled={busy || receivedSaving} onChange={(e) => setReceivedDraft((before) => ({ ...before, [key]: e.target.value }))} className={`${inputClass} ${mono ? MONO : ''}`} />
     )
 
   const currentCell = (field: string, mono = false, multiline = false) =>
