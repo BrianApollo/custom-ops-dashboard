@@ -140,11 +140,16 @@ interface Fact {
 function facts(data: Data, item: Item): Fact[] {
   const { record } = item
   const field = (label: string, name: string): Fact => ({ label, value: text(record, name) })
+  // a value Facebook writes like not_verified, as words
+  const words = (label: string, name: string): Fact => {
+    const value = text(record, name).replace(/_/g, ' ').toLowerCase()
+    return { label, value: value.charAt(0).toUpperCase() + value.slice(1) }
+  }
   const time = (label: string, name: string): Fact => ({ label, value: when(text(record, name)) })
   const link = (label: string, name: string): Fact => ({ label, value: text(record, name), href: text(record, name) })
   const all: Record<Item['kind'], Fact[]> = {
     profile: [field('Email', 'Profile Email'), link('Profile link', 'Profile Link'), field('Review date', 'Profile Review Date')],
-    bm: [field('Verification', 'Verification Status'), field('System user ID', 'System User ID')],
+    bm: [words('Verification', 'Verification Status'), field('System user ID', 'System User ID')],
     adAccount: [
       { label: 'Owner BM', value: ownerOf(data, item)?.name ?? '' },
       field('Currency', 'Currency'),
@@ -161,7 +166,7 @@ function facts(data: Data, item: Item): Fact[] {
     ],
     page: [
       { label: 'Fans', value: record.fields['Fan Count'] === undefined ? '' : Number(record.fields['Fan Count']).toLocaleString() },
-      field('Verification', 'Verification Status'),
+      words('Verification', 'Verification Status'),
       link('Page link', 'Page Link'),
     ],
     pixel: [

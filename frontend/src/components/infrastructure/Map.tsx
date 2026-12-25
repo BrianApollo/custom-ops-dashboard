@@ -200,7 +200,10 @@ export function Map({ data, search, showAll, focus: kept, selectedKey, onSelect 
         >
           {noToken && (
             <span className="absolute top-1 left-1" title={noTokenHint}>
-              <TriangleAlert className="size-3.5 text-amber-500" aria-label={item.kind === 'bm' ? 'No system user token' : 'No access token'} />
+              <span className="flex items-center gap-0.5 rounded bg-amber-50 px-1 text-[9px] leading-4 font-semibold text-amber-800">
+                <TriangleAlert className="size-2.5" aria-label={item.kind === 'bm' ? 'No system user token' : 'No access token'} />
+                No token
+              </span>
             </span>
           )}
           {mark && (
@@ -209,8 +212,9 @@ export function Map({ data, search, showAll, focus: kept, selectedKey, onSelect 
             </span>
           )}
           <Icon className="size-4 text-neutral-500" />
-          <span className="w-full truncate font-medium" title={item.name}>
-            {item.name}
+          {/* two lines for a long name; a name that is only a long number shows its end, the part that differs */}
+          <span className="line-clamp-2 w-full font-medium [overflow-wrap:anywhere]" title={item.name}>
+            {/^\d{13,}$/.test(item.name) ? `…${item.name.slice(-8)}` : item.name}
           </span>
           {owner && (
             <span className="w-full truncate text-[11px] text-neutral-500" title={`Owned by ${owner.name}`}>
@@ -274,7 +278,7 @@ export function Map({ data, search, showAll, focus: kept, selectedKey, onSelect 
           {group('bm', 'flex flex-wrap justify-center gap-2')}
         </div>
         <div className="relative">
-          {group('adAccount', shown.adAccount.length > 10 ? 'grid grid-cols-2 gap-2' : 'flex flex-col gap-2')}
+          {group('adAccount', shown.adAccount.length > 30 ? 'grid grid-cols-3 gap-2' : shown.adAccount.length > 10 ? 'grid grid-cols-2 gap-2' : 'flex flex-col gap-2')}
           {foldable > 0 && (
             <button type="button" onClick={() => setIdle(!idle)} aria-expanded={idle} className="mt-2 w-full rounded-md border border-dashed border-neutral-300 bg-white px-2 py-1.5 text-xs font-medium text-neutral-600 hover:border-neutral-400 hover:text-neutral-900">
               {idle ? `Hide the ${foldable} that run nothing` : `Show ${folded} more that run nothing`}

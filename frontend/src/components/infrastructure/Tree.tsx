@@ -15,8 +15,11 @@ interface TreeProps {
 
 export function Tree({ data, tree, selectedKey, onSelect, searching }: TreeProps) {
   // keyed by where the row sits, since a business manager can be under several profiles
+  // the rows that were pressed: on a wide screen a branch starts open and a press closes it; on a narrow one, with
+  // nothing selected, it starts closed and a press opens it (everything open ran to forty screens on a phone)
   const [closed, setClosed] = useState<Set<string>>(new Set())
-  const isOpen = (path: string) => searching || !closed.has(path)
+  const [narrow] = useState(() => window.innerWidth < 768)
+  const isOpen = (path: string) => searching || (narrow && !selectedKey ? closed.has(path) : !closed.has(path))
   const toggle = (path: string) =>
     setClosed((before) => {
       const next = new Set(before)

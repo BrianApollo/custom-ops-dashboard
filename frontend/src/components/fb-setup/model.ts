@@ -159,6 +159,10 @@ export function campaignsOf(account: Item): Campaign[] {
 }
 // a real campaign sells; anything else we run (engagement, traffic) is a page-like warm-up
 export const isSales = (campaign: Campaign) => campaign.objective === 'OUTCOME_SALES' || campaign.objective === 'CONVERSIONS'
+// What a campaign that does not sell is for, in a word, when it is NOT the usual page-like warm-up (engagement):
+// the Page likes tab holds every running campaign that is not a sale, so the odd one out is named.
+const OTHER_KINDS: Record<string, string> = { OUTCOME_TRAFFIC: 'traffic', LINK_CLICKS: 'traffic', OUTCOME_AWARENESS: 'awareness', REACH: 'awareness', BRAND_AWARENESS: 'awareness', OUTCOME_LEADS: 'leads', LEAD_GENERATION: 'leads', OUTCOME_APP_PROMOTION: 'app installs', APP_INSTALLS: 'app installs', VIDEO_VIEWS: 'video views', MESSAGES: 'messages' }
+export const warmKind = (campaign: Campaign) => OTHER_KINDS[campaign.objective] ?? ''
 // Switched on, with an ad set switched on (staff end a warm-up by pausing its ad set), already started, and not
 // past the end its ad sets were given (a warm-up ends itself after a day). The sync always stores the number of
 // ad sets that are on; a record without one is not taken for running.

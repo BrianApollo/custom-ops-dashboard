@@ -12,6 +12,7 @@ import {
   LayoutGrid,
   LogOut,
   Mail,
+  Menu,
   Network,
   Package,
   SlidersHorizontal,
@@ -19,7 +20,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Navigate, NavLink, Outlet, useLocation } from 'react-router'
 import { useAuth } from '../auth'
 import { WorkspaceProvider } from '../data'
@@ -50,9 +51,21 @@ const COLLAPSED_KEY ='ops.sidebar.collapsed'
 export function Shell() {
   const { user, logout } = useAuth()
   const location = useLocation()
-  const [collapsed, setCollapsed] = useState(
+  const [stored, setCollapsed] = useState(
     () => (localStorage.getItem(COLLAPSED_KEY) ?? String(window.innerWidth < 900)) === 'true',
   )
+  // On a phone the menu takes no width: a bar with a menu button, and the full menu slides over the page.
+  const [phone, setPhone] = useState(() => window.matchMedia('(max-width: 639px)').matches)
+  const [menu, setMenu] = useState(false)
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 639px)')
+    const changed = () => setPhone(query.matches)
+    query.addEventListener('change', changed)
+    return () => query.removeEventListener('change', changed)
+  }, [])
+  // going to another page closes it
+  useEffect(() => setMenu(false), [location.pathname, location.search])
+  const collapsed = phone ? false : stored
 
   if (user === undefined) return <p className="p-8 text-sm text-neutral-500">Loading…</p>
   if (user === null) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />
@@ -63,14 +76,34 @@ export function Shell() {
   const nav = isEditor ? EDITOR_NAV : NAV
 
   function toggle() {
+    if (phone) return setMenu(false)
     localStorage.setItem(COLLAPSED_KEY, String(!collapsed))
     setCollapsed(!collapsed)
   }
 
   return (
-    <div className="flex min-h-screen bg-white text-neutral-900">
+    <div className={`flex min-h-screen bg-white text-neutral-900 ${phone ? 'flex-col' : ''}`}>
+      {phone && (
+        <div className="sticky top-0 z-30 flex h-12 shrink-0 items-center gap-2 border-b border-neutral-200 bg-white px-3">
+          <button
+            onClick={() => setMenu(true)}
+            aria-label="Open menu"
+            aria-expanded={menu}
+            className="flex size-9 items-center justify-center rounded-md text-neutral-700 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-blue-700"
+          >
+            <Menu className="size-5" />
+          </button>
+          <span className="flex size-6 items-center justify-center rounded-md bg-blue-700 text-xs font-semibold text-white">M</span>
+          <span className="text-sm font-semibold tracking-tight">Media Ops</span>
+        </div>
+      )}
+      {phone && menu && <div aria-hidden onClick={() => setMenu(false)} className="fixed inset-0 z-40 bg-black/40" />}
       <aside
-        className={`sticky top-0 flex h-screen shrink-0 flex-col border-r border-neutral-200 bg-white ${collapsed ? 'w-14' : 'w-56'}`}
+        className={
+          phone
+            ? `fixed inset-y-0 left-0 z-50 w-64 flex-col border-r border-neutral-200 bg-white shadow-xl ${menu ? 'flex' : 'hidden'}`
+            : `sticky top-0 flex h-screen shrink-0 flex-col border-r border-neutral-200 bg-white ${collapsed ? 'w-14' : 'w-56'}`
+        }
       >
         <div className={`flex h-14 items-center gap-2 px-3 ${collapsed ? 'justify-center' : ''}`}>
           {!collapsed && (
@@ -81,10 +114,10 @@ export function Shell() {
               <span className="flex-1 truncate text-sm font-semibold tracking-tight">Media Ops</span>
             </>
           )}
-          <Tip label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} side="right">
+          <Tip label={phone ? 'Close menu' : collapsed ? 'Expand sidebar' : 'Collapse sidebar'} side="right">
             <button
               onClick={toggle}
-              aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              aria-label={phone ? 'Close menu' : collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
               className="flex size-7 items-center justify-center rounded-md text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 focus-visible:outline-2 focus-visible:outline-blue-700"
             >
               <ChevronLeft className={`size-4 ${collapsed ? 'rotate-180' : ''}`} />
@@ -177,7 +210,7 @@ export function Shell() {
 
       <main className="min-w-0 flex-1">
         {/* every page uses the full width beside the sidebar */}
-        <div className="px-6 py-6">
+        <div className="px-4 py-4 sm:px-6 sm:py-6">
           <WorkspaceProvider>
             <Outlet />
           </WorkspaceProvider>

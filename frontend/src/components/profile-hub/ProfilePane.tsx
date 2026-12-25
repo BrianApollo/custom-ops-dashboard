@@ -38,6 +38,9 @@ interface Props {
   record: ApiRecord
   draft: Draft
   onDraft: (update: (draft: Draft) => Draft) => void
+  // blank Received values being typed in; held by the page so they are still there after another profile was looked at
+  receivedDraft: Received
+  onReceivedDraft: (next: Received) => void
   // the record as stored after a write
   onSaved: (record: ApiRecord) => void
   // the profile was deleted on the server
@@ -131,19 +134,18 @@ const cookieSummary = (cookies: string) => {
 const inputClass =
   'block min-h-9 w-full rounded-md border border-neutral-300 bg-white px-2.5 py-1.5 text-sm outline-none placeholder:text-neutral-400 focus:border-blue-700 focus:ring-1 focus:ring-blue-700'
 
-export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNames, mailboxes, providers, onConnect, connecting, suppliers, others, unsaved, onMerged, onRefresh }: Props) {
+export function ProfilePane({ record, draft, onDraft, receivedDraft, onReceivedDraft: setReceivedDraft, onSaved, onDeleted, linkNames, mailboxes, providers, onConnect, connecting, suppliers, others, unsaved, onMerged, onRefresh }: Props) {
   const [merging, setMerging] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const { expire } = useAuth()
   const [busy, setBusy] = useState(false)
   // the Current column is read-only until Edit is pressed, so nothing is changed by accident
-  const [editing, setEditing] = useState(Object.keys(draft).length > 0)
+  const [editing, setEditing] = useState(Object.keys(draft).length > 0 || Object.values(receivedDraft).some((value) => value?.trim()))
   const [error, setError] = useState<string>()
   const [editingName, setEditingName] = useState(false)
   const [name, setName] = useState('')
   const [verifying, setVerifying] = useState(false)
   // blank Received values, typed in once; a value that was delivered never changes
-  const [receivedDraft, setReceivedDraft] = useState<Received>({})
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   // a supplier name being typed in the tag's menu
   const [newSupplier, setNewSupplier] = useState('')

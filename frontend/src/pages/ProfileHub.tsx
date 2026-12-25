@@ -5,7 +5,7 @@ import { useAuth } from '../auth'
 import type { Mailbox, ProviderId, ProviderInfo } from '../components/emails/model'
 import { AddProfile } from '../components/profile-hub/AddProfile'
 import { indexMailboxes } from '../components/profile-hub/EmailStatus'
-import { displayName, F, LIST_FIELDS, uidOf } from '../components/profile-hub/model'
+import { displayName, F, LIST_FIELDS, uidOf, type Received } from '../components/profile-hub/model'
 import { ProfileList } from '../components/profile-hub/ProfileList'
 import { ProfilePane, type Draft } from '../components/profile-hub/ProfilePane'
 import { button, Tip } from '../components/ui'
@@ -34,6 +34,11 @@ function Hub() {
   const [version, setVersion] = useState(0)
   // unsaved edits per profile, kept while another profile is looked at
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
+  // the same for blank Received values being typed in
+  const [receivedDrafts, setReceivedDrafts] = useState<Record<string, Received>>({})
+  // Add profile holds something typed or pasted: leaving it asks first
+  const [addDirty, setAddDirty] = useState(false)
+  const leaveAdd = () => !adding || !addDirty || window.confirm('Leave Add profile? What you typed or pasted there is not saved.')
 
   // the Emails page's mailboxes, so each profile can show whether its email is connected there
   const [mailboxes, setMailboxes] = useState<Mailbox[]>()
@@ -111,7 +116,10 @@ function Hub() {
     }
   }, [selectedId, version, expire])
 
-  const unsaved = useMemo(() => new Set(Object.keys(drafts).filter((id) => Object.keys(drafts[id]).length > 0)), [drafts])
+  const unsaved = useMemo(
+    () => new Set([...Object.keys(drafts).filter((id) => Object.keys(drafts[id]).length > 0), ...Object.keys(receivedDrafts).filter((id) => Object.values(receivedDrafts[id]).some((value) => value?.trim()))]),
+    [drafts, receivedDrafts],
+  )
 
   // leaving the page would drop edits that only exist here
   useEffect(() => {
@@ -212,6 +220,8 @@ function Hub() {
               records={records}
               value={adding ? '' : selectedId}
               onValueChange={(id) => {
+                if (!leaveAdd()) return
+                setAddDirty(false)
                 setBrowsing(false)
                 setParams({ profile: id }, { replace: true })
               }}
@@ -232,6 +242,7 @@ function Hub() {
           {adding ? (
             <AddProfile
               existing={records}
+              onDirty={setAddDirty}
               onOpen={(id) => setParams({ profile: id }, { replace: true })}
               onClose={() => setParams(selectedId ? { profile: selectedId } : {}, { replace: true })}
               onCreated={(id) => {
@@ -245,11 +256,13 @@ function Hub() {
             <p className={`flex-1 text-sm ${detailError ? 'text-red-700' : 'text-neutral-500'}`}>{detailError ? `Could not load this profile: ${detailError}` : 'Loading…'}</p>
           ) : (
             <ProfilePane
-              // per-profile UI state (name editing, received draft) does not carry over
+              // per-profile UI state (name editing) does not carry over
               key={record.id}
               record={record}
               draft={drafts[record.id] ?? {}}
               onDraft={(update) => setDrafts((current) => ({ ...current, [record.id]: update(current[record.id] ?? {}) }))}
+              receivedDraft={receivedDrafts[record.id] ?? {}}
+              onReceivedDraft={(next) => setReceivedDrafts((current) => ({ ...current, [record.id]: next }))}
               onSaved={stored}
               onDeleted={removed}
               linkNames={linkNames}

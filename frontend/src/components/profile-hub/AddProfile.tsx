@@ -36,6 +36,8 @@ interface Props {
   // open one of them instead
   onOpen: (id: string) => void
   onClose: () => void
+  // tells the page whether something was typed or pasted, so leaving can ask first
+  onDirty?: (dirty: boolean) => void
   onCreated: (id: string) => void
 }
 
@@ -46,7 +48,7 @@ const tint = (hue: string, pct: number) => `color-mix(in srgb, ${hue} ${pct}%, #
 type Conn = Partial<Record<AddKey, number>>
 type Typed = Partial<Record<AddKey, string>>
 
-export function AddProfile({ existing, onOpen, onClose, onCreated }: Props) {
+export function AddProfile({ existing, onOpen, onClose, onDirty, onCreated }: Props) {
   const { expire } = useAuth()
   const [mode, setMode] = useState<'map' | 'manual'>('map')
   const [pasted, setPasted] = useState('')
@@ -71,6 +73,8 @@ export function AddProfile({ existing, onOpen, onClose, onCreated }: Props) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const [addedCount, setAddedCount] = useState(0)
+  const unsaved = pasted.trim() !== '' || Object.values(typed).some((entry) => String(entry ?? '').trim() !== '')
+  useEffect(() => onDirty?.(unsaved), [unsaved, onDirty])
   const wiresRef = useRef<SVGSVGElement>(null)
   const boardRef = useRef<HTMLDivElement>(null)
 
@@ -445,6 +449,16 @@ export function AddProfile({ existing, onOpen, onClose, onCreated }: Props) {
         </div>
       </div>
 
+      {already && (
+        <p role="status" data-duplicate="top" className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          <span>
+            Already in the hub: <strong className="font-semibold">{displayName(already)}</strong>. Adding it again makes a second record.
+          </span>
+          <button type="button" onClick={() => onOpen(already.id)} className="font-medium underline underline-offset-2">
+            Open it instead
+          </button>
+        </p>
+      )}
       <div ref={boardRef} className={`relative grid items-start gap-6 ${mode === 'manual' ? 'grid-cols-1' : 'grid-cols-2 max-lg:min-w-[760px]'}`}>
         <svg ref={wiresRef} className="pointer-events-none absolute inset-0 z-10 size-full overflow-visible" aria-hidden />
 
@@ -588,7 +602,15 @@ export function AddProfile({ existing, onOpen, onClose, onCreated }: Props) {
             {error}
           </p>
         )}
-        <button type="button" onClick={onClose} className={button.secondary}>
+        <button
+          type="button"
+          onClick={() => {
+            if (unsaved && !window.confirm('Close Add profile? What you typed or pasted is not saved.')) return
+            onDirty?.(false)
+            onClose()
+          }}
+          className={button.secondary}
+        >
           Cancel
         </button>
         <button type="button" disabled={!ready} onClick={() => void add()} className={button.primary}>
