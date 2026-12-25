@@ -571,7 +571,8 @@ function AdminInfrastructure() {
       {!focused && chosen && (
         <div role="status" className="mt-4 flex flex-wrap items-center gap-2 rounded-md bg-blue-50 px-3 py-2 text-sm text-blue-900">
           <span>
-            Showing only: <strong className="font-semibold">{chosen.label}</strong>, and what {chosen.items.length === 1 ? 'it is' : 'they are'} connected to.
+            Showing only: <strong className="font-semibold">{chosen.label}</strong>, and what {chosen.items.length === 1 ? 'it is' : 'they are'} connected to
+            {search.trim() ? ' (the search is set aside meanwhile)' : ''}.
           </span>
           <button onClick={() => setAttentionKey(undefined)} className={`${button.secondary} ml-auto`}>
             <X className="size-4" />

@@ -183,7 +183,8 @@ export function Map({ data, search, showAll, focus: kept, selectedKey, onSelect 
           ? many(live('adAccount'), 'account', 'accounts').join('')
           : ''
     return (
-      <div key={item.key} className="group relative">
+      // the pointer is on the card for as long as it is anywhere in this box, the details button included
+      <div key={item.key} className="group relative" onMouseEnter={() => setPointed(item.key)} onMouseLeave={() => setPointed(undefined)}>
       <ItemMenu item={item}>
         <button
           ref={(element) => {
@@ -191,8 +192,6 @@ export function Map({ data, search, showAll, focus: kept, selectedKey, onSelect 
             else cards.current.delete(item.key)
           }}
           onClick={() => onSelect(item.key)}
-          onMouseEnter={() => setPointed(item.key)}
-          onMouseLeave={() => setPointed(undefined)}
           onFocus={() => setPointed(item.key)}
           onBlur={() => setPointed(undefined)}
           aria-label={`${KINDS[item.kind].label} ${item.name}${owner ? `, owned by ${owner.name}` : ''}, show only what it is connected to`}
@@ -227,6 +226,8 @@ export function Map({ data, search, showAll, focus: kept, selectedKey, onSelect 
         <button
           type="button"
           onClick={() => actions?.openDetails(item.key)}
+          onFocus={() => setPointed(item.key)}
+          onBlur={() => setPointed(undefined)}
           aria-label={`Details of ${KINDS[item.kind].label.toLowerCase()} ${item.name}`}
           title="Details"
           className="absolute right-1 bottom-1 z-[1] flex size-5 items-center justify-center rounded text-neutral-400 opacity-0 group-hover:opacity-100 hover:bg-neutral-100 hover:text-neutral-900 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-blue-700 [@media(hover:none)]:opacity-100"

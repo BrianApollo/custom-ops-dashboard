@@ -450,15 +450,17 @@ const NORMAL: Record<Kind, string[]> = { profile: ['active'], bm: ['alive', ''],
 export const isNormal = (item: Item) => NORMAL[item.kind].includes(item.status.toLowerCase())
 
 // What a profile's stored token calls for, so the one button that is needed is the one that is shown:
-// nothing (it works and has weeks left), add one (none stored), add it again (Facebook refuses it or it has run
-// out), or renew it (it works but ends within two weeks).
-export type TokenNeed = 'none' | 'add' | 'reconnect' | 'renew'
+// nothing (it works and has weeks left), add one (none stored), add it again (Facebook has refused it or it has run
+// out), renew it (it works but ends within two weeks), or try again (the profile is on Check with a token that is
+// still marked good: a sync can fail for other reasons, so that is not said to be a refused token).
+export type TokenNeed = 'none' | 'add' | 'reconnect' | 'renew' | 'retry'
 export function tokenNeed(item: Item): TokenNeed {
   if (item.kind !== 'profile' || isDeadProfile(item)) return 'none'
   if (!item.record.fields.hasToken) return 'add'
   const end = text(item.record, 'Permanent Token End Date').slice(0, 10)
   const days = end ? daysUntil(end) : undefined
-  if (needsCheck(item) || item.record.fields['Token Valid'] !== true || (days !== undefined && days < 0)) return 'reconnect'
+  if (item.record.fields['Token Valid'] !== true || (days !== undefined && days < 0)) return 'reconnect'
+  if (needsCheck(item)) return 'retry'
   return days !== undefined && days <= 14 ? 'renew' : 'none'
 }
 
@@ -473,7 +475,7 @@ export function badgesFor(data: Data, item: Item, quiet = false) {
   if (item.kind === 'profile') {
     const token = tokenState(item.record)
     if (!quiet) badges.push({ label: token.label, tone: token.tone })
-    else if (!isDeadProfile(item) && tokenNeed(item) !== 'none') badges.push({ label: token.label, tone: token.tone === 'neutral' ? 'amber' : token.tone })
+    else if (!isDeadProfile(item) && ['add', 'reconnect', 'renew'].includes(tokenNeed(item))) badges.push({ label: token.label, tone: token.tone === 'neutral' ? 'amber' : token.tone })
   }
   if (item.kind === 'bm') {
     if (!item.record.fields.hasToken) badges.push({ label: 'No system user token', tone: 'amber' })
@@ -492,7 +494,8 @@ export interface Attention {
   items: Item[]
 }
 export function attentionOf(data: Data): Attention[] {
-  const inUse = (item: Item) => !item.hidden && !isDeadProfile(item)
+  // a profile on Check counts even when it is hidden: staff must see it (the same rule as the map)
+  const inUse = (item: Item) => (needsCheck(item) || !item.hidden) && !isDeadProfile(item)
   const profiles = data.profiles.filter(inUse)
   const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
   const list: Attention[] = []

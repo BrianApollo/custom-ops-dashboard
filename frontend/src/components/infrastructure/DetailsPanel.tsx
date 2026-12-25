@@ -416,7 +416,7 @@ function Details({ item, data, onClose, onSelect, onChanged, facebook, connect, 
       ) : (
         <div className="mt-2">
           <Tip label={facebook.problem ?? 'Asks first: only from inside this profile’s AdsPower browser'}>
-            {action('connect', need === 'none' ? 'Add the token again' : 'Add Profile Token', 'Waiting for Facebook…', <LogIn className="size-4" />, () => setConfirmingLogin(true), !facebook.ready)}
+            {action('connect', need === 'none' || need === 'retry' ? 'Add the token again' : 'Add Profile Token', 'Waiting for Facebook…', <LogIn className="size-4" />, () => setConfirmingLogin(true), !facebook.ready)}
           </Tip>
         </div>
       )}
@@ -514,6 +514,7 @@ function Details({ item, data, onClose, onSelect, onChanged, facebook, connect, 
         {item.kind === 'profile' && token && (
           <div className="space-y-2" data-need={need}>
             <p className={`text-sm ${need === 'reconnect' ? 'font-medium text-red-700' : need === 'none' ? 'text-neutral-700' : 'font-medium text-amber-800'}`}>
+              {need === 'retry' ? `The last sync failed, so this profile is on Check. The token is still marked good: test it, or sync again. ` : ''}
               {isDeadProfile(item)
                 ? `Marked ${item.status}: it is not synced.`
                 : need === 'add'
@@ -533,13 +534,18 @@ function Details({ item, data, onClose, onSelect, onChanged, facebook, connect, 
               {need === 'renew' && (
                 <Tip label="Trades the stored token for a new long-lived one">{action('refresh', 'Renew token', 'Renewing…', <RefreshCw className="size-4" />, refreshToken)}</Tip>
               )}
+              {need === 'retry' && (
+                <Tip label="Asks Facebook if the token is still good, until when, and whose it is. Saves the answer.">
+                  {action('test', 'Test token', 'Testing…', <ShieldCheck className="size-4" />, testToken)}
+                </Tip>
+              )}
               <Link to={`/profile-hub?profile=${item.id}`} className={button.secondary}>
                 <IdCard className="size-4" />
                 Open in Profile Hub
               </Link>
             </div>
             {/* the token button is here only when the token's state asks for it; otherwise it waits under More */}
-            {need !== 'none' && addToken}
+            {need !== 'none' && need !== 'retry' && addToken}
           </div>
         )}
 
@@ -637,20 +643,22 @@ function Details({ item, data, onClose, onSelect, onChanged, facebook, connect, 
 
         {/* everything that is rarely needed, out of the way of a hurried press */}
         <Fold title="More">
-          {item.kind === 'profile' && token && !isDeadProfile(item) && (
+          {item.kind === 'profile' && token && (
             <div className="space-y-2">
               <h4 className="text-xs font-semibold tracking-wide text-neutral-500 uppercase">Token</h4>
               <div className="flex flex-wrap gap-2">
-                <Tip label="Asks Facebook if the token is still good, until when, and whose it is. Saves the answer.">
-                  {action('test', 'Test token', 'Testing…', <ShieldCheck className="size-4" />, testToken, !hasToken)}
-                </Tip>
+                {need !== 'retry' && (
+                  <Tip label="Asks Facebook if the token is still good, until when, and whose it is. Saves the answer.">
+                    {action('test', 'Test token', 'Testing…', <ShieldCheck className="size-4" />, testToken, !hasToken)}
+                  </Tip>
+                )}
                 {need !== 'renew' && (
                   <Tip label="Trades the stored token for a new long-lived one. This also happens by itself every 10 days.">
                     {action('refresh', 'Renew now', 'Renewing…', <RefreshCw className="size-4" />, refreshToken, !hasToken)}
                   </Tip>
                 )}
               </div>
-              {need === 'none' && addToken}
+              {(need === 'none' || need === 'retry') && addToken}
             </div>
           )}
           {item.kind === 'profile' && (
