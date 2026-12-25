@@ -25,6 +25,9 @@ const PAGE_PROFILES = link('pages', 'Linked Profiles')
 const BM_AD_ACCOUNTS = link('business_managers', 'Linked Ad Accs')
 // replaced whole from the ad account's side, for the same reason
 const ACCOUNT_PIXELS = link('ad_accounts', 'Linked Pixels')
+// replaced whole from the profile's side: `me/adaccounts` is Facebook's full list of what this login can use.
+// It is what puts a personal ad account, or one shared with the person, under a profile that is in no business.
+const PROFILE_AD_ACCOUNTS = link('profiles', 'Linked Ad Accs')
 
 const ACCOUNT_FIELDS = 'id,name,account_status,currency,amount_spent,timezone_name,business{id,name},funding_source_details'
 const PIXEL_FIELDS = 'id,name,last_fired_time,is_unavailable,owner_business{id,name}'
@@ -294,7 +297,11 @@ async function syncWithToken(profileId: string, actorId: string | null) {
         linkStatements(BM_AD_ACCOUNTS, bms.idOf(business.id), [...owned, ...shared].map((a) => accountIds.idOf(fbAccountId(a))), false),
       )
 
-      const statements = [...ownerStatements, ...accountStatements, ...linkLines]
+      // the profile is linked to exactly the accounts Facebook lists for its own login
+      const usable = [...new Set(accounts.map((a) => accountIds.idOf(fbAccountId(a))))]
+      const profileLines = linkStatements(PROFILE_AD_ACCOUNTS, profileId, usable, false)
+
+      const statements = [...ownerStatements, ...accountStatements, ...linkLines, ...profileLines]
       if (statements.length) await batch(statements)
       counts.adAccounts = allAccounts.size
       log.push({ message: `Found ${allAccounts.size} Ad Account(s), ${accounts.length} of them usable by this profile`, level: 'success' })

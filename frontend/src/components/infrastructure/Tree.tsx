@@ -47,11 +47,12 @@ export function Tree({ data, tree, selectedKey, onSelect, searching }: TreeProps
     </>
   )
 
-  const leaves = (kind: Kind, items: Item[]) =>
+  const leaves = (kind: Kind, items: Item[], note = '') =>
     items.length > 0 && (
       <div>
         <h4 className="px-2 text-xs font-medium tracking-wide text-neutral-500 uppercase">
-          {KINDS[kind].plural} ({items.length})
+          {KINDS[kind].plural}
+          {note} ({items.length})
         </h4>
         <ul className="mt-1 grid gap-x-3 gap-y-0.5 lg:grid-cols-2">
           {items.map((item) => (
@@ -98,9 +99,11 @@ export function Tree({ data, tree, selectedKey, onSelect, searching }: TreeProps
           {branch(
             node.item.key,
             node.item,
-            node.bms.length + node.pages.length > 0 ? (
+            node.bms.length + node.adAccounts.length + node.pixels.length + node.pages.length > 0 ? (
               <div className="mt-2 space-y-4 border-t border-neutral-200 px-1 pt-3 pb-1">
                 {bms(node.item.key, node.bms)}
+                {leaves('adAccount', node.adAccounts, ' used directly, not through its BMs')}
+                {leaves('pixel', node.pixels, ' on those ad accounts')}
                 {leaves('page', node.pages)}
               </div>
             ) : (

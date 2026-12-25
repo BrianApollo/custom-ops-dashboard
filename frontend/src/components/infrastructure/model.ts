@@ -31,7 +31,7 @@ export const KINDS: Record<Kind, KindMeta> = {
     syncedField: 'Last Sync',
     icon: User,
     fields:
-      'Profile ID,Profile Name,Profile Status,Permanent Token End Date,Token Valid,Last Sync,Hidden,Profile Email,Profile Link,Profile Review Date,Linked BM,Linked Pages,BM Roles,hasToken',
+      'Profile ID,Profile Name,Profile Status,Permanent Token End Date,Token Valid,Last Sync,Hidden,Profile Email,Profile Link,Profile Review Date,Linked BM,Linked Pages,Linked Ad Accs,BM Roles,hasToken',
   },
   bm: {
     table: 'business_managers',
@@ -54,7 +54,7 @@ export const KINDS: Record<Kind, KindMeta> = {
     icon: CreditCard,
     // `In Use` = we are running on it now (set by hand); `Card` = the card Facebook shows on the account (from the sync);
     // `Our Card` = our own record of the card staff put on it (chosen on the Cards page)
-    fields: 'Ad Acc ID,Ad Acc Name,Ad Acc Status,Disable Reason,Currency,Account Type,Timezone,Amount Spent,Last Synced,Hidden,Owner BM,Linked BM,Linked Pixels,In Use,Card,Our Card',
+    fields: 'Ad Acc ID,Ad Acc Name,Ad Acc Status,Disable Reason,Currency,Account Type,Timezone,Amount Spent,Last Synced,Hidden,Owner BM,Linked BM,Linked Profiles,Linked Pixels,In Use,Card,Our Card',
   },
   page: {
     table: 'pages',
@@ -78,13 +78,15 @@ export const KINDS: Record<Kind, KindMeta> = {
   },
 }
 
-// Which fields link one kind to another. An ad account is linked only to the
+// Which fields link one kind to another. An ad account is linked to the
 // business managers a synced profile reaches it through, and a pixel to the ad
 // accounts that list it; the owner of either is shown on its row instead.
+// An ad account is also linked to every profile whose own login Facebook lists it for
+// (`me/adaccounts`), which is the only link a personal ad account of a profile in no business has.
 const LINKS: Record<Kind, Partial<Record<Kind, string[]>>> = {
-  profile: { bm: ['Linked BM'], page: ['Linked Pages'] },
+  profile: { bm: ['Linked BM'], page: ['Linked Pages'], adAccount: ['Linked Ad Accs'] },
   bm: { profile: ['Linked Profile'], adAccount: ['Linked Ad Accs'] },
-  adAccount: { bm: ['Linked BM'], pixel: ['Linked Pixels'] },
+  adAccount: { bm: ['Linked BM'], profile: ['Linked Profiles'], pixel: ['Linked Pixels'] },
   page: { profile: ['Linked Profiles'] },
   pixel: { adAccount: ['Linked Ad Accounts'] },
 }
@@ -281,11 +283,19 @@ export function ownerOf(data: Data, item: Item): Item | undefined {
   return id ? data.byKey.get(itemKey('bm', id)) : undefined
 }
 
+// The ad accounts a profile uses without going through one of its own business managers: its personal
+// account, or one shared with the person. Such an account may still sit in other businesses, which show it too.
+// These are the only ones drawn straight from the profile; the rest are reached through the business.
+export function directAccounts(data: Data, profile: Item): Item[] {
+  const throughBm = new Set(linked(data, profile, 'bm').flatMap((bm) => linked(data, bm, 'adAccount').map((account) => account.key)))
+  return linked(data, profile, 'adAccount').filter((account) => !throughBm.has(account.key))
+}
+
 // the kinds an item of each kind links to, in the order the details panel lists them
 export const RELATED: Record<Kind, Kind[]> = {
-  profile: ['bm', 'page'],
+  profile: ['bm', 'adAccount', 'page'],
   bm: ['profile', 'adAccount'],
-  adAccount: ['bm', 'pixel'],
+  adAccount: ['bm', 'profile', 'pixel'],
   page: ['profile'],
   pixel: ['adAccount'],
 }
@@ -300,6 +310,9 @@ export interface BmNode {
 export interface ProfileNode {
   item: Item
   bms: BmNode[]
+  // the ad accounts it uses without one of its business managers (see directAccounts), and their pixels
+  adAccounts: Item[]
+  pixels: Item[]
   pages: Item[]
 }
 
@@ -310,8 +323,8 @@ export interface Tree {
   empty: boolean
 }
 
-// Profiles, their business managers and pages, and each business manager's ad
-// accounts and the pixels those use. A search keeps a record that matches along with
+// Profiles, their business managers and pages, each business manager's ad
+// accounts and the pixels those use, and the ad accounts a profile uses directly. A search keeps a record that matches along with
 // everything under it, and the path down to any match further in. Whatever
 // sits under a hidden record is hidden with it.
 export function buildTree(data: Data, search: string, showAll: boolean, focus?: Set<string>): Tree {
@@ -322,26 +335,38 @@ export function buildTree(data: Data, search: string, showAll: boolean, focus?: 
   // `all`: something above matched, so the whole list stays
   const leaves = (items: Item[], all: boolean) => items.filter((item) => shown(item) && (all || hit(item)))
 
+  // the pixels of a list of ad accounts, each once, by name
+  const pixelsOf = (accounts: Item[]) =>
+    [...new globalThis.Map(accounts.flatMap((account) => linked(data, account, 'pixel')).map((pixel) => [pixel.key, pixel])).values()].sort((a, b) =>
+      a.name.localeCompare(b.name),
+    )
+
   const bmNodes = (bms: Item[], all: boolean) =>
     bms.filter(shown).flatMap((bm) => {
       const own = all || hit(bm)
       const accounts = linked(data, bm, 'adAccount').filter(shown)
-      const pixels = new globalThis.Map(accounts.flatMap((account) => linked(data, account, 'pixel')).map((pixel) => [pixel.key, pixel]))
       const node: BmNode = {
         item: bm,
         adAccounts: leaves(accounts, own),
-        pixels: leaves([...pixels.values()].sort((a, b) => a.name.localeCompare(b.name)), own),
+        pixels: leaves(pixelsOf(accounts), own),
       }
       return own || node.adAccounts.length || node.pixels.length ? [node] : []
     })
 
   const profiles = data.profiles.filter(shown).flatMap((profile) => {
     const own = hit(profile)
-    const node: ProfileNode = { item: profile, bms: bmNodes(linked(data, profile, 'bm'), own), pages: leaves(linked(data, profile, 'page'), own) }
-    return own || node.bms.length || node.pages.length ? [node] : []
+    const direct = directAccounts(data, profile).filter(shown)
+    const node: ProfileNode = {
+      item: profile,
+      bms: bmNodes(linked(data, profile, 'bm'), own),
+      adAccounts: leaves(direct, own),
+      pixels: leaves(pixelsOf(direct), own),
+      pages: leaves(linked(data, profile, 'page'), own),
+    }
+    return own || node.bms.length || node.adAccounts.length || node.pixels.length || node.pages.length ? [node] : []
   })
 
-  const alone = (items: Item[], parent: Kind) => items.filter((item) => linked(data, item, parent).length === 0)
+  const alone = (items: Item[], ...parents: Kind[]) => items.filter((item) => parents.every((parent) => linked(data, item, parent).length === 0))
   const owns = (bm: Item) =>
     ['Ad Accounts', 'Owned Pixels'].some((field) => ((bm.record.fields[field] as string[] | undefined) ?? []).length > 0)
   const unlinked = {
@@ -350,7 +375,7 @@ export function buildTree(data: Data, search: string, showAll: boolean, focus?: 
       alone(data.bms, 'profile').filter((bm) => linked(data, bm, 'adAccount').length > 0 || !owns(bm)),
       false,
     ),
-    adAccounts: leaves(alone(data.adAccounts, 'bm'), false),
+    adAccounts: leaves(alone(data.adAccounts, 'bm', 'profile'), false),
     pixels: leaves(alone(data.pixels, 'adAccount'), false),
     pages: leaves(alone(data.pages, 'profile'), false),
   }

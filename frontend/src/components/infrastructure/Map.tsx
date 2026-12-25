@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { matchesSearch } from '../../lib/search'
 import { TriangleAlert } from 'lucide-react'
-import { isLive, KINDS, needsCheck, LAYER, linked, ownerOf, statusTone, verificationMark, type Data, type Item, type Kind, type Tone } from './model'
+import { directAccounts, isLive, KINDS, needsCheck, LAYER, linked, ownerOf, statusTone, verificationMark, type Data, type Item, type Kind, type Tone } from './model'
 import { ItemMenu } from './ItemMenu'
 import { Badge } from './parts'
 
@@ -75,6 +75,8 @@ export function Map({ data, search, showAll, focus: kept, selectedKey, onSelect 
     for (const profile of shown.profile) {
       for (const page of linked(data, profile, 'page')) link(page, profile, 'down')
       for (const bm of linked(data, profile, 'bm')) link(profile, bm, 'down')
+      // a personal ad account, or one shared with the person: no business of the profile leads to it
+      for (const account of directAccounts(data, profile)) link(profile, account, 'across')
     }
     for (const bm of shown.bm) {
       for (const account of linked(data, bm, 'adAccount')) link(bm, account, 'across')

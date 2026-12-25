@@ -92,6 +92,22 @@ export const adAccountPixels = sqliteTable(
   ],
 )
 
+// filled by the Facebook sync from each login's own list of ad accounts (`me/adaccounts`): the accounts that
+// profile can use, whether through one of its business managers or directly; not an Airtable field
+export const profileAdAccounts = sqliteTable(
+  'profile_ad_accounts',
+  {
+    profileId: link('profile_id', () => profiles),
+    adAccountId: link('ad_account_id', () => adAccounts),
+    positionInProfile: position('position_in_profile'),
+    positionInAdAccount: position('position_in_ad_account'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.profileId, t.adAccountId] }),
+    index('idx_profile_ad_accounts_ad_account_id').on(t.adAccountId),
+  ],
+)
+
 export const campaignVideos = sqliteTable(
   'campaign_videos',
   {

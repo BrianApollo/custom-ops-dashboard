@@ -142,6 +142,8 @@ export const TABLES: TableMapping[] = [
       'Master Profile': inverse('master_profile', 'profile_id'),
       'Linked BM': junction('profile_business_managers', 'profile_id', 'business_manager_id', 'business_managers', 'a'),
       'Linked Pages': junction('profile_pages', 'profile_id', 'page_id', 'pages', 'a'),
+      // D1 only, filled by the Facebook sync: the ad accounts Facebook lists for this login (through a business or directly)
+      'Linked Ad Accs': junction('profile_ad_accounts', 'profile_id', 'ad_account_id', 'ad_accounts', 'a'),
       MaterProfile: inverse('master_profile', 'profile_id'),
       'Refresh Token': computed,
       'Sync Data': computed,
@@ -192,6 +194,8 @@ export const TABLES: TableMapping[] = [
       'Linked BM': junction('business_manager_ad_accounts', 'ad_account_id', 'business_manager_id', 'business_managers', 'b'),
       // D1 only, filled by the Facebook sync
       'Linked Pixels': junction('ad_account_pixels', 'ad_account_id', 'pixel_id', 'pixels', 'a'),
+      // D1 only, filled by the Facebook sync: the profiles whose login can use this account
+      'Linked Profiles': junction('profile_ad_accounts', 'ad_account_id', 'profile_id', 'profiles', 'b'),
       // D1 only. In Use = we are running on it now, set by hand on the Ad Accounts page.
       // Card = the card Facebook shows on the account, written by the sync when a login may see it.
       'In Use': { kind: 'column', column: 'in_use', type: 'checkbox', d1Only: true },
