@@ -111,7 +111,9 @@ export const isDown = (item: Item) => item.kind in ROWS && statusTone(item.statu
 
 // ---- Where an ad account is filed on the Ad Accounts page (Jay, 2026-12-25). One place per account:
 // dead, or else alive in one of three states: preparing -> page likes or a live campaign (-> dead).
-// Worked out from what the sync stores: the account's status and the campaigns Facebook lists on it.
+// An account we cannot place for sure goes to "needs help" (Jay: "for ones that we don't know"): Facebook
+// gives it a status that is neither working nor gone (a failed payment, a review), or its campaigns have
+// never been read. Worked out from what the sync stores: the account's status and its campaigns.
 export interface Campaign {
   id: string
   name: string
@@ -126,13 +128,26 @@ export interface Campaign {
   ends: string | null
   ads: { total: number; approved: number; rejected: number; review: number } | null
 }
-export type Section = 'live' | 'pagelikes' | 'preparing' | 'dead'
+export type Section = 'live' | 'pagelikes' | 'preparing' | 'help' | 'dead'
 export const SECTIONS: { key: Section; label: string }[] = [
   { key: 'live', label: 'Live campaigns' },
   { key: 'pagelikes', label: 'Page likes' },
   { key: 'preparing', label: 'Preparing' },
+  { key: 'help', label: 'Needs help' },
   { key: 'dead', label: 'Dead' },
 ]
+// Why an account that is not dead cannot be placed, in words for staff; undefined when it can.
+// The status is Facebook's own word as the sync stores it (ACTIVE, UNSETTLED, ...).
+export function helpReason(account: Item): string | undefined {
+  const status = String(account.record.fields['Ad Acc Status'] ?? '')
+  if (status === 'UNSETTLED') return 'Payment failed: pay the bill to bring it back'
+  if (status === 'IN_GRACE_PERIOD') return 'Payment failed, still running for now: pay the bill'
+  if (status === 'PENDING_RISK_REVIEW') return 'Facebook is reviewing the account'
+  if (status === 'PENDING_CLOSURE') return 'The account is being closed'
+  if (status !== 'ACTIVE') return 'Facebook gave a status we do not know'
+  if (!account.record.fields['Campaigns Checked']) return 'Campaigns never read: no profile of ours could open it'
+  return undefined
+}
 // newest first; an account the sync has not read campaigns for yet has none
 export function campaignsOf(account: Item): Campaign[] {
   try {
@@ -154,6 +169,7 @@ export const isRunning = (campaign: Campaign, now: number) =>
   (!campaign.ends || Date.parse(campaign.ends) > now)
 export function sectionOf(account: Item, now: number): Section {
   if (isDown(account)) return 'dead'
+  if (helpReason(account)) return 'help'
   const running = campaignsOf(account).filter((campaign) => isRunning(campaign, now))
   // a live campaign wins: an account selling while its warm-up still runs is a live one
   if (running.some(isSales)) return 'live'

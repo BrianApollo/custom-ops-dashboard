@@ -2,7 +2,7 @@ import { RefreshCcw, Search } from 'lucide-react'
 import { ToggleGroup } from 'radix-ui'
 import { useMemo, useState, type ReactNode } from 'react'
 import { useAuth } from '../auth'
-import { campaignsOf, isDown, isRunning, isSales, parseSlots, reaches, sectionOf, SECTIONS, SLOT_KEYS, stageOf, type Campaign, type Section } from '../components/fb-setup/model'
+import { campaignsOf, helpReason, isDown, isRunning, isSales, parseSlots, reaches, sectionOf, SECTIONS, SLOT_KEYS, stageOf, type Campaign, type Section } from '../components/fb-setup/model'
 import { Count, From, Spend, TD, TH, YesNo } from '../components/fb-setup/parts'
 import { RoleMark } from '../components/infrastructure/RoleMark'
 import { isDeadProfile, itemKey, useInfrastructure, type Item } from '../components/infrastructure/model'
@@ -19,8 +19,8 @@ const short = (value: string | null | undefined) => {
   return Number.isNaN(time) ? '' : new Date(time).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false })
 }
 
-// Every ad account, filed in one of four places (Jay, 2026-12-25): running a live campaign, running page likes,
-// preparing (alive, nothing running) or dead. Nothing is set by hand: the account's status and its campaigns come
+// Every ad account, filed in one place (Jay, 2026-12-25): running a live campaign, running page likes,
+// preparing (alive, nothing running), needs help (we cannot say: a failed payment, a review, never read) or dead. Nothing is set by hand: the account's status and its campaigns come
 // from the Facebook sync (`sectionOf` in fb-setup/model.ts), so pressing Sync is what moves an account.
 // Same records as Infrastructure (useInfrastructure); this page writes nothing itself.
 export function AdAccounts() {
@@ -49,7 +49,7 @@ export function AdAccounts() {
   // each account's place, worked out once per load ("running" depends on the time: a warm-up ends itself)
   const filed = useMemo(() => {
     const now = Date.now()
-    const out: Record<Section, { account: Item; campaigns: Campaign[]; running: Campaign[] }[]> = { live: [], pagelikes: [], preparing: [], dead: [] }
+    const out: Record<Section, { account: Item; campaigns: Campaign[]; running: Campaign[] }[]> = { live: [], pagelikes: [], preparing: [], help: [], dead: [] }
     // every account has a place, the ones hidden on Infrastructure too (they carry a small "hidden" mark)
     for (const account of data?.adAccounts ?? []) {
       const campaigns = campaignsOf(account)
@@ -60,6 +60,8 @@ export function AdAccounts() {
     out.pagelikes.sort((a, b) => String(b.running[0]?.started ?? '').localeCompare(String(a.running[0]?.started ?? '')))
     out.preparing.sort((a, b) => b.campaigns.length - a.campaigns.length || stageOf(b.account).step - stageOf(a.account).step || a.account.name.localeCompare(b.account.name))
     out.dead.sort((a, b) => a.account.name.localeCompare(b.account.name))
+    // the ones that had something running come first: they are the ones losing money while they wait
+    out.help.sort((a, b) => b.running.length - a.running.length || b.campaigns.length - a.campaigns.length || a.account.name.localeCompare(b.account.name))
     return out
   }, [data])
 
@@ -142,7 +144,7 @@ export function AdAccounts() {
   }
 
   const name = (account: Item) => (
-    <th scope="row" className={`${TD} text-left font-medium`}>
+    <th scope="row" className={`${TD} text-left font-medium whitespace-nowrap`}>
       <span className={isDown(account) ? 'text-red-600 line-through' : ''}>{account.name}</span>
       {account.status && account.status !== 'Active' && <span className={`ml-2 text-xs font-medium ${isDown(account) ? 'text-red-600' : 'text-amber-600'}`}>{account.status}</span>}
       {account.hidden && <span className="ml-2 rounded border border-neutral-300 px-1 text-[10px] font-medium text-neutral-500 uppercase">hidden</span>}
@@ -332,6 +334,32 @@ export function AdAccounts() {
         </tbody>
       </table>
     ),
+    help: (
+      <table className="w-full text-sm">
+        {head('Ad account', 'Why it needs help', 'Campaign', <>Spent<From>in its life</From></>, ...cardHeads, <>BMs<From>sync</From></>, CHECKED)}
+        <tbody className="divide-y divide-neutral-100">
+          {rows.map(({ account, campaigns, running }) => (
+            <tr key={account.id} data-account={account.id}>
+              {name(account)}
+              <td className={`${TD} font-medium whitespace-nowrap text-red-700`}>{helpReason(account)}</td>
+              <td className={`${TD} text-neutral-600`}>
+                {(running.length ? running : campaigns.slice(0, 1)).map((campaign) => (
+                  <span key={campaign.id} className="block whitespace-nowrap">
+                    {campaign.name}
+                    {running.includes(campaign) && <span className="ml-1.5 text-xs text-amber-700">was switched on{campaign.budget ? ` · ${money(account, campaign.budget)} a day` : ''}</span>}
+                  </span>
+                ))}
+                {campaigns.length === 0 && <span className="text-neutral-400">-</span>}
+              </td>
+              {spentCell(account)}
+              {cardCells(account)}
+              {bmCell(account)}
+              {checkedCell(account)}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    ),
     dead: (
       <table className="w-full text-sm">
         {head('Ad account', 'Last campaign', <>Spent<From>in its life</From></>, ...cardHeads, <>BMs<From>sync</From></>, CHECKED)}
@@ -354,6 +382,7 @@ export function AdAccounts() {
     live: 'No ad account has a live campaign running.',
     pagelikes: 'No ad account is running page likes.',
     preparing: 'No ad account is waiting to be started.',
+    help: 'No ad account needs help.',
     dead: 'No dead ad accounts.',
   }
 
@@ -387,7 +416,7 @@ export function AdAccounts() {
         >
           {SECTIONS.map(({ key, label }) => (
             <ToggleGroup.Item key={key} value={key} className="rounded px-3 py-1 text-sm text-neutral-600 data-[state=on]:bg-blue-700 data-[state=on]:font-medium data-[state=on]:text-white">
-              {label} <span className="tabular-nums opacity-70">{filed[key].length}</span>
+              {label} <span className={`tabular-nums ${key === 'help' && filed.help.length && tab !== 'help' ? 'font-semibold text-red-600' : 'opacity-70'}`}>{filed[key].length}</span>
             </ToggleGroup.Item>
           ))}
         </ToggleGroup.Root>
