@@ -148,11 +148,13 @@ export function AdAccounts() {
   }
 
   const name = (account: Item) => (
-    <th scope="row" className={`${TD} sticky left-0 z-[1] bg-white text-left font-medium whitespace-nowrap`}>
+    <th scope="row" className={`${TD} sticky left-0 z-[1] bg-white text-left font-medium sm:whitespace-nowrap`}>
+      <div className="max-sm:w-32 max-sm:[overflow-wrap:anywhere]">
       <span className={isDown(account) ? 'text-red-600 line-through' : ''}>{account.name}</span>
       {account.status && account.status !== 'Active' && <span className={`ml-2 text-xs font-medium ${isDown(account) ? 'text-red-600' : 'text-amber-600'}`}>{account.status}</span>}
       {account.hidden && <span className="ml-2 rounded border border-neutral-300 px-1 text-[10px] font-medium text-neutral-500 uppercase">hidden</span>}
       <span className="block text-xs font-normal text-neutral-400">{account.fbId}</span>
+      </div>
     </th>
   )
   const cardCells = (account: Item) => {

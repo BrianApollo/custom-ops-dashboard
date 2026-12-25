@@ -21,6 +21,8 @@ function Hub() {
   const [params, setParams] = useSearchParams()
   const selectedId = params.get('profile') ?? ''
   const adding = params.get('add') === '1'
+  // narrow screens show the list or the open profile, one at a time: true while the list is looked at with a profile (or the Add form) still open underneath
+  const [browsing, setBrowsing] = useState(false)
 
   const list = useRecords('profiles', { fields: LIST_FIELDS.join(',') })
   const bms = useRecords('business_managers', { fields: 'BM Name' })
@@ -205,19 +207,26 @@ function Hub() {
         )}
         {/* side by side on a wide screen; on a narrow one the list, or the open profile with a way back */}
         <div className="mt-4 flex max-w-[1500px] items-start gap-4">
-          <div className={`sticky top-6 h-[calc(100vh-7rem)] ${selectedId || adding ? 'hidden lg:block' : 'w-full lg:w-auto'}`}>
+          <div className={`sticky top-6 h-[calc(100vh-7rem)] ${(selectedId || adding) && !browsing ? 'hidden lg:block' : 'w-full lg:w-auto'}`}>
             <ProfileList
               records={records}
               value={adding ? '' : selectedId}
-              onValueChange={(id) => setParams({ profile: id }, { replace: true })}
-              onAdd={() => setParams({ add: '1' }, { replace: true })}
+              onValueChange={(id) => {
+                setBrowsing(false)
+                setParams({ profile: id }, { replace: true })
+              }}
+              onAdd={() => {
+                setBrowsing(false)
+                setParams({ add: '1' }, { replace: true })
+              }}
               unsaved={unsaved}
               mailboxes={mailboxIndex}
             />
           </div>
 
-          <div className={`min-w-0 flex-1 max-lg:overflow-x-auto ${selectedId || adding ? '' : 'hidden lg:block'}`}>
-          <button type="button" onClick={() => setParams({}, { replace: true })} className={`${button.secondary} mb-3 lg:hidden`}>
+          {/* hidden, not closed, while the list is looked at: unsaved typing in the profile or the Add form stays */}
+          <div className={`min-w-0 flex-1 max-lg:overflow-x-auto ${(selectedId || adding) && !browsing ? '' : 'hidden lg:block'}`}>
+          <button type="button" onClick={() => setBrowsing(true)} className={`${button.secondary} mb-3 lg:hidden`}>
             ← All profiles
           </button>
           {adding ? (
