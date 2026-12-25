@@ -63,6 +63,18 @@ export function Shell() {
     query.addEventListener('change', changed)
     return () => query.removeEventListener('change', changed)
   }, [])
+  // while it is open: Escape closes it, the page behind does not scroll and cannot be reached with the keyboard (`inert` on main)
+  useEffect(() => {
+    if (!phone || !menu) return
+    const key = (event: KeyboardEvent) => event.key === 'Escape' && setMenu(false)
+    const before = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    window.addEventListener('keydown', key)
+    return () => {
+      document.body.style.overflow = before
+      window.removeEventListener('keydown', key)
+    }
+  }, [phone, menu])
   // going to another page closes it
   useEffect(() => setMenu(false), [location.pathname, location.search])
   const collapsed = phone ? false : stored
@@ -208,7 +220,7 @@ export function Shell() {
         </div>
       </aside>
 
-      <main className="min-w-0 flex-1">
+      <main className="min-w-0 flex-1" inert={phone && menu}>
         {/* every page uses the full width beside the sidebar */}
         <div className="px-4 py-4 sm:px-6 sm:py-6">
           <WorkspaceProvider>

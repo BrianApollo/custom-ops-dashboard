@@ -258,9 +258,9 @@ export function ProfilePane({ record, draft, onDraft, receivedDraft, onReceivedD
       // nothing was delivered: blank until Edit is pressed
       <span className="min-h-7 flex-1" />
     ) : multiline ? (
-      <textarea rows={2} value={receivedDraft[key] ?? ''} placeholder="Not supplied · locks once saved" onChange={(e) => setReceivedDraft({ ...receivedDraft, [key]: e.target.value })} className={`${inputClass} ${MONO}`} />
+      <textarea rows={2} value={receivedDraft[key] ?? ''} placeholder="Not supplied · locks once saved" disabled={busy} onChange={(e) => setReceivedDraft({ ...receivedDraft, [key]: e.target.value })} className={`${inputClass} ${MONO}`} />
     ) : (
-      <input value={receivedDraft[key] ?? ''} autoComplete="off" placeholder="Not supplied · locks once saved" onChange={(e) => setReceivedDraft({ ...receivedDraft, [key]: e.target.value })} className={`${inputClass} ${mono ? MONO : ''}`} />
+      <input value={receivedDraft[key] ?? ''} autoComplete="off" placeholder="Not supplied · locks once saved" disabled={busy} onChange={(e) => setReceivedDraft({ ...receivedDraft, [key]: e.target.value })} className={`${inputClass} ${mono ? MONO : ''}`} />
     )
 
   const currentCell = (field: string, mono = false, multiline = false) =>

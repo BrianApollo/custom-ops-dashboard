@@ -329,7 +329,7 @@ export function AdAccounts() {
                       {campaign.name}
                     </span>
                   ))}
-                  {warm.length > 0 && <span className="block text-xs text-amber-700">page likes still running</span>}
+                  {warm.length > 0 && <span className="block text-xs text-amber-700">{[...new Set(warm.map((campaign) => warmKind(campaign) || 'page likes'))].join(' and ')} still running</span>}
                 </td>
                 <td className={`${CELL} whitespace-nowrap tabular-nums`}>
                   {sales.map((campaign) => (

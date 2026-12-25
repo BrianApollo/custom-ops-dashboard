@@ -19,9 +19,13 @@ export function Tree({ data, tree, selectedKey, onSelect, searching }: TreeProps
   // nothing selected, it starts closed and a press opens it (everything open ran to forty screens on a phone)
   const [closed, setClosed] = useState<Set<string>>(new Set())
   const [narrow] = useState(() => window.innerWidth < 768)
-  const isOpen = (path: string) => searching || (narrow && !selectedKey ? closed.has(path) : !closed.has(path))
+  // its own set, so selecting a row under an opened branch (the list then shows only what is connected, all open)
+  // never turns "opened" into "closed"
+  const [opened, setOpened] = useState<Set<string>>(new Set())
+  const folded = narrow && !selectedKey
+  const isOpen = (path: string) => searching || (folded ? opened.has(path) : !closed.has(path))
   const toggle = (path: string) =>
-    setClosed((before) => {
+    (folded ? setOpened : setClosed)((before) => {
       const next = new Set(before)
       if (!next.delete(path)) next.add(path)
       return next

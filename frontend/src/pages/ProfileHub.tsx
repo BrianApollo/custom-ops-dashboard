@@ -146,6 +146,7 @@ function Hub() {
   function removed(id: string) {
     setDetails((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)))
     setDrafts((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)))
+    setReceivedDrafts((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)))
     setParams({}, { replace: true })
     list.reload()
   }
@@ -177,6 +178,7 @@ function Hub() {
   function merged(kept: string, removed: string) {
     setDetails((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== removed && key !== kept)))
     setDrafts((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== removed)))
+    setReceivedDrafts((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== removed)))
     setNotice({ tone: 'good', text: 'Merged: one record now holds everything, and the other is gone.' })
     setParams({ profile: kept }, { replace: true })
     setVersion((v) => v + 1)
