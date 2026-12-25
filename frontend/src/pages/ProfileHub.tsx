@@ -144,8 +144,9 @@ function Hub() {
   // (same name, or the same UID), then the rest by name.
   const others = useMemo(() => {
     const plain = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
-    // the real Facebook UID a profile arrived with; the app's own id for it is a different number and proves nothing
-    const realUid = (item: ApiRecord) => text(item, F.fbUid) || text(item, F.uid)
+    // the real Facebook UID a profile arrived with (a number of eight digits or more, as the server asks); the
+    // app's own id for it is a different number and proves nothing
+    const realUid = (item: ApiRecord) => [text(item, F.fbUid), text(item, F.uid)].map((value) => value.trim()).find((value) => /^\d{8,}$/.test(value)) ?? ''
     const open = records.find((item) => item.id === selectedId)
     const match = (item: ApiRecord) =>
       !open

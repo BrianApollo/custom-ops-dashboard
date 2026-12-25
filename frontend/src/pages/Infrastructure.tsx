@@ -126,17 +126,17 @@ function AdminInfrastructure() {
       setDetailsKey(key)
       setSyncRequest(Date.now())
     },
-    toggleHidden: (item: Item) => {
+    toggleHidden: (item: Item, to: boolean = !item.hidden) => {
       setActionError(undefined)
       setHiddenNote(undefined)
-      api(`/data/${KINDS[item.kind].table}/${item.id}`, { method: 'PATCH', body: { fields: { Hidden: !item.hidden } } })
+      api(`/data/${KINDS[item.kind].table}/${item.id}`, { method: 'PATCH', body: { fields: { Hidden: to } } })
         .then(() => {
-          setHiddenNote({ key: item.key, name: item.name, hidden: !item.hidden })
+          setHiddenNote({ key: item.key, name: item.name, hidden: to })
           reload()
         })
         .catch((err: unknown) => {
           if (err instanceof ApiError && err.status === 401) expire()
-          else setActionError(`Could not ${item.hidden ? 'unhide' : 'hide'} ${item.name}: ${(err as Error).message}`)
+          else setActionError(`Could not ${to ? 'hide' : 'show'} ${item.name}: ${(err as Error).message}`)
         })
     },
     setField: (item: Item, field: string, value: string) => {
@@ -164,7 +164,7 @@ function AdminInfrastructure() {
   // hub entries that have no Facebook login stored: the ones a new login could belong to
   const noLogin = (data?.profiles ?? [])
     .filter((profile) => !profile.record.fields.hasToken && !isDeadProfile(profile) && profile.id !== connected?.result?.profileId)
-    .map((profile) => ({ id: profile.id, label: profile.name === 'Unnamed' ? text(profile.record, 'Profile Email').split('@')[0] || 'Unnamed' : profile.name, detail: profile.fbId ? `UID ${profile.fbId}` : 'no UID' }))
+    .map((profile) => ({ id: profile.id, label: profile.name === 'Unnamed' ? text(profile.record, 'Profile Email').split('@')[0] || 'Unnamed' : profile.name, detail: profile.fbId ? `ID ${profile.fbId}` : 'no ID' }))
   // Of those, the ones whose name (or email name) holds every word of the name Facebook gave: a possible twin of the
   // record the login just made. The rest are not suggested as matches; they can still be found by hand.
   const possible = (() => {
@@ -508,8 +508,9 @@ function AdminInfrastructure() {
           </span>
           <button
             onClick={() => {
+              // the exact opposite of what was just done, whatever the list on screen says at this moment
               const item = data?.byKey.get(hiddenNote.key)
-              if (item) actions.toggleHidden(item)
+              if (item) actions.toggleHidden(item, !hiddenNote.hidden)
             }}
             className={`${button.secondary} ml-auto`}
           >
@@ -534,7 +535,7 @@ function AdminInfrastructure() {
       {data && (
         <p className="mt-4 text-sm text-neutral-600" aria-live="polite">
           <strong className="font-semibold text-neutral-900">{liveProfiles.toLocaleString()}</strong> profiles in use
-          {checking > 0 ? ` (${checking} need checking)` : ''} · <strong className="font-semibold text-neutral-900">{liveAdAccounts.toLocaleString()}</strong> active ad accounts ·{' '}
+          {checking > 0 ? ` (${checking} ${checking === 1 ? 'needs' : 'need'} checking)` : ''} · <strong className="font-semibold text-neutral-900">{liveAdAccounts.toLocaleString()}</strong> active ad accounts ·{' '}
           <strong className="font-semibold text-neutral-900">{selling.toLocaleString()}</strong> running a live campaign
           {showAll && ` · showing everything: ${LISTS.map(({ kind, list }) => `${data[list].length.toLocaleString()} ${KINDS[kind].plural.toLowerCase()}`).join(', ')}`}
         </p>
@@ -561,7 +562,7 @@ function AdminInfrastructure() {
         ) : view === 'map' ? (
           <InfrastructureMap data={data} search={search} showAll={showAll} focus={focus} selectedKey={focusKey} onSelect={toggleFocus} />
         ) : (
-          <Tree data={data} tree={tree} selectedKey={focusKey} onSelect={toggleFocus} searching={search.trim() !== ''} />
+          <Tree data={data} tree={tree} selectedKey={focusKey} onSelect={toggleFocus} searching={search.trim() !== '' && !focus} />
         )}
       </div>
 

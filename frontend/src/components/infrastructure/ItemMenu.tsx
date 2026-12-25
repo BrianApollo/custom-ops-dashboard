@@ -8,7 +8,8 @@ export interface ItemActions {
   openDetails: (key: string) => void
   // opens the details and starts a sync there, so its result shows
   sync: (key: string) => void
-  toggleHidden: (item: Item) => void
+  // `to` says which way; without it the record's current state is flipped
+  toggleHidden: (item: Item, to?: boolean) => void
   // writes one field of the record, such as a status set by hand
   setField: (item: Item, field: string, value: string) => void
 }

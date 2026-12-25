@@ -225,14 +225,14 @@ export function MergeDialog({ current, others, other: preset, unsaved, onClose, 
 
               {/* how sure it is that the two are one person */}
               {preview.evidence === 'uid' ? (
-                <p className="rounded-md bg-emerald-50 px-3 py-2 text-emerald-900">Both records carry the same Facebook UID.</p>
+                <p className="rounded-md bg-emerald-50 px-3 py-2 text-emerald-900">Both records carry the same Facebook UID, and nothing on them contradicts it.</p>
               ) : (
                 <div role="alert" className={`rounded-md px-3 py-2 ${preview.evidence === 'name' ? 'bg-amber-50 text-amber-900' : 'bg-red-50 text-red-900'}`}>
                   <p className="font-semibold">These records may belong to different people.</p>
                   <p className="mt-0.5">
                     {preview.evidence === 'name'
-                      ? 'Only their names are the same; they do not share a Facebook UID. Compare the UID, email and supplier above before you merge.'
-                      : 'Nothing ties them together: they share no Facebook UID and their names differ. Merge only if you know they are the same Facebook profile.'}
+                      ? 'The names match, but we cannot confirm a shared Facebook UID. Check the details above before merging.'
+                      : 'Their names differ and there is no confirmed shared Facebook UID. Merge only if you know they are the same Facebook profile.'}
                   </p>
                   {preview.evidence === 'name' ? (
                     <label className="mt-2 flex cursor-pointer items-start gap-2 font-medium">

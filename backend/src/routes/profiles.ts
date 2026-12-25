@@ -191,14 +191,16 @@ async function setupsNaming(fromId: string, keepId: string) {
 const junctions = () => [...getTable('profiles').fields.values()].filter((field): field is Junction => field.kind === 'junction')
 // the real Facebook UIDs a record carries (the one it arrived with); the id Facebook gives OUR APP for a profile is
 // a different number and is never proof of who it is
-const realUids = (row: Row) => new Set([row.uid, row.profile_fb_uid].filter((value) => !blank(value)).map((value) => String(value).trim()))
+// Only a number of at least eight digits is taken for one: "unknown", "n/a" or a half-typed value proves nothing.
+const realUids = (row: Row) => new Set([row.uid, row.profile_fb_uid].map((value) => String(value ?? '').trim()).filter((value) => /^\d{8,}$/.test(value)))
 
 // How sure it is that two records are the same person: they share a real Facebook UID, or only their names are the
 // same, or nothing ties them together. Anything short of a shared UID has to be confirmed by the person merging.
 export type Evidence = 'uid' | 'name' | 'none'
 export function evidenceOf(keep: Row, from: Row): Evidence {
-  const theirs = realUids(from)
-  if ([...realUids(keep)].some((uid) => theirs.has(uid))) return 'uid'
+  // proof is one UID per record, the same on both: a record whose own two UID fields disagree is not sure of itself
+  const [mine, theirs] = [[...realUids(keep)], [...realUids(from)]]
+  if (mine.length === 1 && theirs.length === 1 && mine[0] === theirs[0]) return 'uid'
   const plain = (value: unknown) => String(value ?? '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
   return plain(keep.profile_name) !== '' && plain(keep.profile_name) === plain(from.profile_name) ? 'name' : 'none'
 }

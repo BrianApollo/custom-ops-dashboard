@@ -221,22 +221,16 @@ export function Map({ data, search, showAll, focus: kept, selectedKey, onSelect 
 
   return (
     <div className="overflow-x-auto rounded-lg border border-neutral-200 bg-neutral-50/60">
+      {!selectedKey && <p className="px-6 pt-4 text-xs text-neutral-500">Point at a card to see what it is connected to. Click it to keep only those on screen.</p>}
       <div ref={container} className="relative grid min-w-[64rem] grid-cols-[minmax(0,1fr)_auto_auto] items-start gap-x-24 p-6">
         {/* the lines sit under the cards and take no clicks */}
+        {/* Only the lines of the card being pointed at or selected are drawn: every line of its chain, not only the
+            ones touching it. With nothing pointed at there are none (Jay, 2026-12-26: all of them at once was a mess). */}
         <svg width={size.width} height={size.height} className="pointer-events-none absolute top-0 left-0" aria-hidden>
-          {lines.map((line) => {
-            // every line of the focused card's chain, not only the ones touching the card
-            const lit = related !== undefined && related.has(line.from) && related.has(line.to)
-            return (
-              <path
-                key={`${line.from}>${line.to}`}
-                d={line.path}
-                fill="none"
-                strokeWidth={lit ? 2 : 1}
-                className={lit ? 'stroke-blue-600' : focus ? 'stroke-neutral-200' : 'stroke-neutral-300'}
-              />
-            )
-          })}
+          {related !== undefined &&
+            lines
+              .filter((line) => related.has(line.from) && related.has(line.to))
+              .map((line) => <path key={`${line.from}>${line.to}`} d={line.path} fill="none" strokeWidth={2} className="stroke-blue-600" />)}
         </svg>
 
         <div className="relative flex flex-col items-center gap-14">
