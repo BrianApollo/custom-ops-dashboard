@@ -1,4 +1,5 @@
 import { Check, Copy, Search, X } from 'lucide-react'
+import { ToggleGroup } from 'radix-ui'
 import { useMemo, useState } from 'react'
 import { useAuth } from '../auth'
 import { Confirm, type Confirmation } from '../components/campaign-view/shared'
@@ -86,12 +87,26 @@ function Note({ card, onError, onSaved }: { card: ApiRecord; onError: (message: 
   )
 }
 
+// One tab per question staff come with (Jay, 2026-12-26). A card sits in exactly one of the first three:
+// free = its details are here and it is on no ad account; check = it is on an ad account where Facebook shows another
+// card, or on one that is dead; inuse = on an ad account and all is as it should be. A card with no details and no
+// ad account (still being made at the bank) is counted with free, where staff look for the next card.
+type CardTab = 'free' | 'inuse' | 'check' | 'all'
+const CARD_TABS: { key: CardTab; label: string }[] = [
+  { key: 'free', label: 'Free to use' },
+  { key: 'inuse', label: 'In use' },
+  { key: 'check', label: 'Needs a look' },
+  { key: 'all', label: 'All' },
+]
+const CARD_TAB_KEY = 'cards-tab'
+
 export function Cards() {
   const { expire } = useAuth()
   // the daily limit is stored (`Daily Limit`) but not shown here
   const cards = useRecords('cards', { fields: 'Name,Card Number,Expiry,CVV,Postcode,Last 4,Status,Notes' })
   const { data, error, reload } = useInfrastructure()
   const [query, setQuery] = useState('')
+  const [tab, setTab] = useState<CardTab>(() => CARD_TABS.find((entry) => entry.key === localStorage.getItem(CARD_TAB_KEY))?.key ?? 'free')
   const [notice, setNotice] = useState('')
   const [copied, setCopied] = useState('')
   const [busy, setBusy] = useState('')
@@ -119,15 +134,27 @@ export function Cards() {
 
   const all = [...cards.records].sort(byName)
   const words = query.trim().toLowerCase()
-  const rows = all.filter((card) => {
+  const matches = (card: ApiRecord) => {
     if (!words) return true
     const accounts = (onCard.get(card.id) ?? []).map((account) => account.name).join(' ')
     return `${text(card, 'Name')} ${text(card, 'Last 4')} ${text(card, 'Notes')} ${accounts}`.toLowerCase().includes(words)
-  })
-  const free = all.filter((card) => !onCard.get(card.id)?.length && text(card, 'Card Number')).length
+  }
   // an account we say carries this card, while Facebook shows another card (or none) on it
   const differs = (card: ApiRecord, account: Item) => lastFour(text(account.record, 'Card')) !== text(card, 'Last 4')
   const wrong = all.reduce((n, card) => n + (onCard.get(card.id) ?? []).filter((account) => differs(card, account)).length, 0)
+  const placeOf = (card: ApiRecord): Exclude<CardTab, 'all'> => {
+    const accounts = onCard.get(card.id) ?? []
+    if (!accounts.length) return 'free'
+    return accounts.some((account) => differs(card, account) || isDown(account)) ? 'check' : 'inuse'
+  }
+  const inTab = (key: CardTab) => all.filter((card) => key === 'all' || placeOf(card) === key)
+  const rows = inTab(tab).filter(matches)
+  // the same search in the other tabs, for when this one has nothing
+  const elsewhere = words && tab !== 'all' ? CARD_TABS.filter(({ key }) => key !== tab && key !== 'all').map((entry) => ({ ...entry, n: inTab(entry.key).filter(matches).length })).filter(({ n }) => n > 0) : []
+  const choose = (next: CardTab) => {
+    setTab(next)
+    localStorage.setItem(CARD_TAB_KEY, next)
+  }
   const options = data.adAccounts
     .filter((account) => !account.hidden && !isDown(account))
     .sort((a, b) => a.name.localeCompare(b.name))
@@ -164,11 +191,22 @@ export function Cards() {
       <h1 className="text-2xl font-semibold tracking-tight">Cards</h1>
       <p className="mt-1 text-sm text-neutral-600">Click a number to copy it. When the card is saved on an ad account in Facebook, pick that ad account here: the card's details are then deleted and only its last 4 digits stay.</p>
       <div className="mt-4 flex flex-wrap items-center gap-2">
-        <Count n={all.length}>cards</Count>
-        <Count n={free} tone={free ? 'good' : 'neutral'}>
-          free to use
-        </Count>
-        {wrong > 0 && (
+        <ToggleGroup.Root
+          type="single"
+          value={tab}
+          onValueChange={(value) => {
+            if (value) choose(value as CardTab)
+          }}
+          aria-label="Which cards"
+          className="inline-flex max-w-full overflow-x-auto rounded-md border border-neutral-300 p-0.5 whitespace-nowrap"
+        >
+          {CARD_TABS.map(({ key, label }) => (
+            <ToggleGroup.Item key={key} value={key} className="rounded px-3 py-1 text-sm text-neutral-600 data-[state=on]:bg-blue-700 data-[state=on]:font-medium data-[state=on]:text-white">
+              {label} <span className={`tabular-nums ${key === 'check' && inTab('check').length && tab !== 'check' ? 'font-semibold text-red-600' : 'opacity-70'}`}>{inTab(key).length}</span>
+            </ToggleGroup.Item>
+          ))}
+        </ToggleGroup.Root>
+        {tab === 'check' && wrong > 0 && (
           <Count n={wrong} tone="bad">
             where Facebook shows a different card
           </Count>
@@ -179,7 +217,7 @@ export function Cards() {
           <input
             type="search"
             aria-label="Search cards"
-            placeholder="Search"
+            placeholder="Search this tab"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             className="h-8 w-full rounded-md border border-neutral-300 pr-2 pl-8 text-sm outline-none focus:border-blue-700"
@@ -322,7 +360,16 @@ export function Cards() {
             })}
           </tbody>
         </table>
-        {rows.length === 0 && <p className="px-4 py-10 text-center text-sm text-neutral-500">{all.length ? 'Nothing matches.' : 'No cards yet.'}</p>}
+        {rows.length === 0 && (
+          <p className="px-4 py-10 text-center text-sm text-neutral-500">
+            {!all.length ? 'No cards yet.' : words ? `No matches in ${CARD_TABS.find((entry) => entry.key === tab)?.label}.` : { free: 'No card is free: every card is on an ad account.', inuse: 'No card is in use.', check: 'Nothing needs a look.', all: 'No cards yet.' }[tab]}
+            {elsewhere.map((entry) => (
+              <button key={entry.key} type="button" onClick={() => choose(entry.key)} className="ml-2 font-medium text-blue-800 underline underline-offset-2">
+                {entry.n} in {entry.label}
+              </button>
+            ))}
+          </p>
+        )}
       </div>
       <Confirm confirmation={confirmation} onClose={() => setConfirmation(null)} />
     </>
