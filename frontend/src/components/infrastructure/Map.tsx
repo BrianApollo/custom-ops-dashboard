@@ -58,7 +58,8 @@ export function Map({ data, search, showAll, focus: kept, selectedKey, onSelect 
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [pointed, setPointed] = useState<string>()
 
-  const term = search.trim().toLowerCase()
+  // while one record is selected, what it is connected to is shown whatever was typed in the search
+  const term = kept ? '' : search.trim().toLowerCase()
   const { shown, edges } = useMemo(() => {
     const visible = (items: Item[]) =>
       items.filter((item) => (showAll || needsCheck(item) || (!item.hidden && isLive(item))) && (!kept || kept.has(item.key)) && matchesSearch(term, item.haystack))

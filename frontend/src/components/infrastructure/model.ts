@@ -329,8 +329,8 @@ export interface Tree {
 // everything under it, and the path down to any match further in. Whatever
 // sits under a hidden record is hidden with it.
 export function buildTree(data: Data, search: string, showAll: boolean, focus?: Set<string>): Tree {
-  const words = searchWords(search)
-  // while one record is focused, only it and what it is connected to are shown
+  // while one record is focused, only it and what it is connected to are shown, whatever was typed in the search
+  const words = focus ? [] : searchWords(search)
   const shown = (item: Item) => (showAll || needsCheck(item) || (!item.hidden && isLive(item))) && (!focus || focus.has(item.key))
   const hit = (item: Item) => words.every((word) => item.haystack.includes(word))
   // `all`: something above matched, so the whole list stays

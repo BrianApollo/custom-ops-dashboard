@@ -83,8 +83,7 @@ export function planMerge(keep: Row, from: Row, take: Set<string>): MergePlan {
     throw conflict('Each of these records holds its own Facebook login, so they are two different profiles. They cannot be merged.')
   }
   // the UID a profile arrived with is its identity: two records that carry different ones are two people
-  const uids = (row: Row) => new Set([row.uid, row.profile_fb_uid].filter((value) => !blank(value)).map((value) => String(value).trim()))
-  const [mine, theirs] = [uids(keep), uids(from)]
+  const [mine, theirs] = [realUids(keep), realUids(from)]
   if (mine.size && theirs.size && ![...mine].some((uid) => theirs.has(uid))) {
     throw conflict('These records carry different Facebook UIDs, so they are two different profiles. They cannot be merged.')
   }
@@ -190,7 +189,36 @@ async function setupsNaming(fromId: string, keepId: string) {
 }
 
 const junctions = () => [...getTable('profiles').fields.values()].filter((field): field is Junction => field.kind === 'junction')
-const summary = (row: Row) => ({ id: row.id as string, name: (row.profile_name as string | null) ?? '', hasLogin: hasLogin(row), updatedAt: row.updated_at as string })
+// the real Facebook UIDs a record carries (the one it arrived with); the id Facebook gives OUR APP for a profile is
+// a different number and is never proof of who it is
+const realUids = (row: Row) => new Set([row.uid, row.profile_fb_uid].filter((value) => !blank(value)).map((value) => String(value).trim()))
+
+// How sure it is that two records are the same person: they share a real Facebook UID, or only their names are the
+// same, or nothing ties them together. Anything short of a shared UID has to be confirmed by the person merging.
+export type Evidence = 'uid' | 'name' | 'none'
+export function evidenceOf(keep: Row, from: Row): Evidence {
+  const theirs = realUids(from)
+  if ([...realUids(keep)].some((uid) => theirs.has(uid))) return 'uid'
+  const plain = (value: unknown) => String(value ?? '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+  return plain(keep.profile_name) !== '' && plain(keep.profile_name) === plain(from.profile_name) ? 'name' : 'none'
+}
+
+// what the confirm box shows of each record, so two with the same name can still be told apart
+const summary = (row: Row) => {
+  const uid = [...realUids(row)][0] ?? ''
+  return {
+    id: row.id as string,
+    name: (row.profile_name as string | null) ?? '',
+    hasLogin: hasLogin(row),
+    updatedAt: row.updated_at as string,
+    uid,
+    // the app's own id for the profile, when it is not just a copy of the UID (a hub entry is saved with both the same)
+    appId: !blank(row.profile_id) && String(row.profile_id).trim() !== uid ? String(row.profile_id).trim() : '',
+    email: (row.profile_email as string | null) ?? '',
+    supplier: (row.supplier as string | null) ?? '',
+    createdAt: row.created_at as string,
+  }
+}
 
 // What a merge would do, for the confirm box. Reads only.
 export async function previewMerge(keepId: string, fromId: string) {
@@ -217,6 +245,7 @@ export async function previewMerge(keepId: string, fromId: string) {
     keep: summary(keep),
     from: summary(from),
     fingerprint: await fingerprint(keep, from),
+    evidence: evidenceOf(keep, from),
     loginMoves: plan.loginMoves,
     filled: plan.filled.map(label),
     conflicts: plan.conflicts.map(({ column, keep: mine, from: theirs }) => ({ column, field: label(column), keep: mine, from: theirs })),
@@ -237,11 +266,15 @@ const mustHold = (ok: string) => `SELECT CASE WHEN ${ok} THEN 1 ELSE json('${REF
 
 // The merge. `seen` is the preview's fingerprint of both records: if either has changed in any column since the
 // confirm box was drawn, nothing is merged.
-export async function mergeProfiles(keepId: string, fromId: string, take: string[], seen: unknown, actorId: string | null) {
+// `sure` is the person's own word that the two are the same profile; it is asked for whenever the records do not
+// share a real Facebook UID (see evidenceOf).
+export async function mergeProfiles(keepId: string, fromId: string, take: string[], seen: unknown, actorId: string | null, sure = false) {
   if (typeof seen !== 'string' || !seen) throw invalid('seen must be the fingerprint the preview gave', 'seen')
   const { keep, from } = await load(keepId, fromId)
   const CHANGED = 'Something changed since you looked (one of the two profiles, or a setup that holds one). Nothing was merged; open the merge again.'
   if (seen !== (await fingerprint(keep, from))) throw conflict(CHANGED)
+  const evidence = evidenceOf(keep, from)
+  if (evidence !== 'uid' && !sure) throw invalid('These records do not share a Facebook UID. Confirm that they are the same profile before merging.', 'sure')
   const plan = planMerge(keep, from, new Set(take))
   const unknown = take.filter((column) => !plan.conflicts.some((c) => c.column === column))
   if (unknown.length) throw invalid(`Not a field the two records fill differently: ${unknown.join(', ')}`, 'take')
@@ -305,7 +338,7 @@ export async function mergeProfiles(keepId: string, fromId: string, take: string
       now,
       actorId,
       keepId,
-      JSON.stringify({ from: fromId, loginMoved: plan.loginMoves, filled: plan.filled, took: take, setups: setups.map((setup) => setup.id) }),
+      JSON.stringify({ from: fromId, evidence, loginMoved: plan.loginMoves, filled: plan.filled, took: take, setups: setups.map((setup) => setup.id) }),
     ),
     // last: the other record, and with it (by the tables' own rule) the links it still held
     sql('DELETE FROM profiles WHERE id = ?', fromId),
@@ -332,12 +365,12 @@ profilesRouter.get('/profiles/:id/merge/:from', async (req, res) => {
   res.json(await previewMerge(req.params.id, req.params.from))
 })
 
-// POST /profiles/:id/merge { from, take?: [column], seen: <the preview's fingerprint> }: merges :from into :id and deletes :from
+// POST /profiles/:id/merge { from, take?: [column], seen: <the preview's fingerprint>, sure?: true }: merges :from into :id and deletes :from
 profilesRouter.post('/profiles/:id/merge', async (req, res) => {
   const user = admin(res)
-  const body = (req.body ?? {}) as { from?: unknown; take?: unknown; seen?: unknown }
+  const body = (req.body ?? {}) as { from?: unknown; take?: unknown; seen?: unknown; sure?: unknown }
   if (typeof body.from !== 'string') throw invalid('from must be a profile id', 'from')
   const take = body.take === undefined ? [] : body.take
   if (!Array.isArray(take) || take.some((column) => typeof column !== 'string')) throw invalid('take must be a list of field columns', 'take')
-  res.json(await mergeProfiles(req.params.id, body.from, take as string[], body.seen, user.id))
+  res.json(await mergeProfiles(req.params.id, body.from, take as string[], body.seen, user.id, body.sure === true))
 })

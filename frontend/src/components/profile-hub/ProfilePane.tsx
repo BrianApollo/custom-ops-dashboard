@@ -489,8 +489,8 @@ export function ProfilePane({ record, draft, onDraft, onSaved, onDeleted, linkNa
               </>
             ) : (
               <Tip label={dirty || receivedDirty ? 'Save or discard your edits first, then merge' : 'Merge with another record of the same profile'}>
-                <button type="button" aria-label="Merge with another record" disabled={busy || dirty || receivedDirty} onClick={() => setMerging(true)} className={button.icon}>
-                  <GitMerge className="size-4" />
+                <button type="button" aria-label="Merge with another record" disabled={busy || dirty || receivedDirty} onClick={() => setMerging(true)} className={`${button.secondary} h-8 px-2.5 text-xs`}>
+                  <GitMerge className="size-3.5" /> Merge records
                 </button>
               </Tip>
             )}

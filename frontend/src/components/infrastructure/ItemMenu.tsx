@@ -68,7 +68,7 @@ export function ItemMenu({ item, children }: { item: Item; children: ReactNode }
           <ContextMenu.Separator className="my-1 h-px bg-neutral-200" />
           <ContextMenu.Item className={itemClass} onSelect={() => actions.toggleHidden(item)}>
             {item.hidden ? <Eye className="size-4 text-neutral-500" /> : <EyeOff className="size-4 text-neutral-500" />}
-            {item.hidden ? 'Unhide' : 'Hide'}
+            {item.hidden ? 'Show again' : 'Hide from Infrastructure'}
           </ContextMenu.Item>
         </ContextMenu.Content>
       </ContextMenu.Portal>

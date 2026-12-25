@@ -7,6 +7,7 @@ import { ItemActionsProvider, type ItemActions } from '../components/infrastruct
 import { useFacebookLogin, type ConnectResult, type SystemUserConnectResult } from '../components/infrastructure/facebookLogin'
 import { Map as InfrastructureMap } from '../components/infrastructure/Map'
 import { ProfileRoles } from '../components/infrastructure/MasterProfile'
+import { sectionOf } from '../components/fb-setup/model'
 import { buildTree, isDeadProfile, isLive, itemKey, needsCheck, KINDS, relatedKeys, useInfrastructure, type Item, type Kind } from '../components/infrastructure/model'
 import { Tree } from '../components/infrastructure/Tree'
 import { button, Tip } from '../components/ui'
@@ -85,6 +86,8 @@ function AdminInfrastructure() {
   // bumped by the menu's Sync, which the sidebar then runs
   const [syncRequest, setSyncRequest] = useState<number>()
   const [actionError, setActionError] = useState<string>()
+  // the record just hidden or shown again from the right-click menu, so it can be said and undone
+  const [hiddenNote, setHiddenNote] = useState<{ key: string; name: string; hidden: boolean }>()
   const [connecting, setConnecting] = useState(false)
   const [connected, setConnected] = useState<{ result?: ConnectResult; error?: string }>()
   const [connectingSystemUser, setConnectingSystemUser] = useState(false)
@@ -125,8 +128,12 @@ function AdminInfrastructure() {
     },
     toggleHidden: (item: Item) => {
       setActionError(undefined)
+      setHiddenNote(undefined)
       api(`/data/${KINDS[item.kind].table}/${item.id}`, { method: 'PATCH', body: { fields: { Hidden: !item.hidden } } })
-        .then(reload)
+        .then(() => {
+          setHiddenNote({ key: item.key, name: item.name, hidden: !item.hidden })
+          reload()
+        })
         .catch((err: unknown) => {
           if (err instanceof ApiError && err.status === 401) expire()
           else setActionError(`Could not ${item.hidden ? 'unhide' : 'hide'} ${item.name}: ${(err as Error).message}`)
@@ -145,13 +152,26 @@ function AdminInfrastructure() {
   const hiddenCount = data ? LISTS.reduce((sum, { list }) => sum + data[list].filter((item) => !needsCheck(item) && (item.hidden || !isLive(item))).length, 0) : 0
   const liveProfiles = data ? data.profiles.filter((item) => !item.hidden && isLive(item)).length : 0
   const liveAdAccounts = data ? data.adAccounts.filter((item) => !item.hidden && isLive(item)).length : 0
+  // the same count the Ad Accounts page shows on its Live campaigns tab (one rule, `sectionOf`)
+  const selling = useMemo(() => {
+    const now = Date.now()
+    return data ? data.adAccounts.filter((item) => sectionOf(item, now) === 'live').length : 0
+  }, [data])
+  const checking = data ? data.profiles.filter((item) => !item.hidden && needsCheck(item)).length : 0
 
   // The login popup, then the server swaps the short-lived token for a stored
   // long-lived one. Facebook decides who logged in, so the server picks the profile.
   // hub entries that have no Facebook login stored: the ones a new login could belong to
   const noLogin = (data?.profiles ?? [])
     .filter((profile) => !profile.record.fields.hasToken && !isDeadProfile(profile) && profile.id !== connected?.result?.profileId)
-    .map((profile) => ({ id: profile.id, label: profile.name === 'Unnamed' ? text(profile.record, 'Profile Email').split('@')[0] || 'Unnamed' : profile.name, detail: profile.fbId }))
+    .map((profile) => ({ id: profile.id, label: profile.name === 'Unnamed' ? text(profile.record, 'Profile Email').split('@')[0] || 'Unnamed' : profile.name, detail: profile.fbId ? `UID ${profile.fbId}` : 'no UID' }))
+  // Of those, the ones whose name (or email name) holds every word of the name Facebook gave: a possible twin of the
+  // record the login just made. The rest are not suggested as matches; they can still be found by hand.
+  const possible = (() => {
+    const plain = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+    const words = (connected?.result?.name ?? '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length >= 3)
+    return words.length ? noLogin.filter((profile) => words.every((word) => plain(profile.label).includes(word))) : []
+  })()
 
   async function connect() {
     const shortLivedToken = await facebook.login()
@@ -320,26 +340,39 @@ function AdminInfrastructure() {
       {/* A login that matched no record made a new one. If the profile was already typed into Profile Hub, that
           entry is still there without a login: offer to make the two one before a duplicate is left behind. */}
       {connected?.result?.created && data && noLogin.length > 0 && data.byKey.has(itemKey('profile', connected.result.profileId)) && (
-        <div role="alert" className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          <p>
-            Was <strong className="font-semibold">{connected.result.name}</strong> already added in Profile Hub? These entries have no Facebook login yet. If it is one
-            of them, merge it now so the profile is not in twice:
-          </p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {noLogin.map((profile) => (
-              <button key={profile.id} onClick={() => setMergeWith(profile.id)} className={button.secondary}>
-                {profile.label}
-                {profile.detail ? <span className="text-neutral-500"> · {profile.detail}</span> : null}
+        <div role="status" className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          {possible.length > 0 ? (
+            <>
+              <p>
+                <strong className="font-semibold">{connected.result.name}</strong> may already be in Profile Hub under {possible.length === 1 ? 'this entry' : 'one of these entries'}, which{' '}
+                {possible.length === 1 ? 'has' : 'have'} a matching name and no Facebook login yet:
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {possible.map((profile) => (
+                  <button key={profile.id} onClick={() => setMergeWith(profile.id)} className={button.secondary}>
+                    Review possible match: {profile.label}
+                    {profile.detail ? <span className="text-neutral-500"> · {profile.detail}</span> : null}
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : (
+            <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span>
+                Was <strong className="font-semibold">{connected.result.name}</strong> already added in Profile Hub under another name?
+              </span>
+              <button onClick={() => setMergeWith('')} className="font-medium underline underline-offset-2">
+                Find the existing record
               </button>
-            ))}
-          </div>
+            </p>
+          )}
         </div>
       )}
-      {mergeWith && connected?.result && (
+      {mergeWith !== undefined && connected?.result && (
         <MergeDialog
           current={{ id: connected.result.profileId, label: connected.result.name }}
           others={noLogin}
-          other={mergeWith}
+          other={mergeWith || undefined}
           onClose={() => setMergeWith(undefined)}
           onMerged={(kept) => {
             setMergeWith(undefined)
@@ -423,7 +456,7 @@ function AdminInfrastructure() {
             <Switch.Thumb className="block size-4 translate-x-0.5 rounded-full bg-white shadow transition-transform data-[state=checked]:translate-x-4.5" />
           </Switch.Root>
           <Label.Root htmlFor="infra-show-hidden" className="text-sm">
-            Show all{hiddenCount ? ` (${hiddenCount} dead, disabled or hidden)` : ''}
+            Include dead, disabled and hidden{hiddenCount ? ` (${hiddenCount})` : ''}
           </Label.Root>
         </div>
         <ToggleGroup.Root
@@ -459,23 +492,50 @@ function AdminInfrastructure() {
         </p>
       )}
 
+      {hiddenNote && (
+        <div role="status" className="mt-3 flex flex-wrap items-center gap-2 rounded-md bg-neutral-100 px-3 py-2 text-sm text-neutral-800">
+          <span>
+            {hiddenNote.hidden ? (
+              <>
+                <strong className="font-semibold">{hiddenNote.name}</strong> is hidden from Infrastructure, for everyone. Nothing was deleted, and it still shows on the other pages.
+                {data?.byKey.get(hiddenNote.key) && needsCheck(data.byKey.get(hiddenNote.key)!) ? ' It stays on screen while it is on Check.' : ''}
+              </>
+            ) : (
+              <>
+                <strong className="font-semibold">{hiddenNote.name}</strong> is shown again.
+              </>
+            )}
+          </span>
+          <button
+            onClick={() => {
+              const item = data?.byKey.get(hiddenNote.key)
+              if (item) actions.toggleHidden(item)
+            }}
+            className={`${button.secondary} ml-auto`}
+          >
+            Undo
+          </button>
+        </div>
+      )}
+
       {focused && (
         <div role="status" className="mt-4 flex flex-wrap items-center gap-2 rounded-md bg-blue-50 px-3 py-2 text-sm text-blue-900">
           <span>
-            Showing only what is connected to {KINDS[focused.kind].label.toLowerCase()} <strong className="font-semibold">{focused.name}</strong>.
-            Click it again or press Esc to show everything.
+            Showing only what is connected to {KINDS[focused.kind].label.toLowerCase()} <strong className="font-semibold">{focused.name}</strong>
+            {search.trim() ? ' (the search is set aside while one record is selected)' : ''}. Click it again or press Esc to go back.
           </span>
           <button onClick={() => setFocusKey(undefined)} className={`${button.secondary} ml-auto`}>
             <X className="size-4" />
-            Show all
+            Clear selection
           </button>
         </div>
       )}
 
       {data && (
         <p className="mt-4 text-sm text-neutral-600" aria-live="polite">
-          <strong className="font-semibold text-neutral-900">{liveProfiles.toLocaleString()}</strong> live profiles ·{' '}
-          <strong className="font-semibold text-neutral-900">{liveAdAccounts.toLocaleString()}</strong> live ad accounts
+          <strong className="font-semibold text-neutral-900">{liveProfiles.toLocaleString()}</strong> profiles in use
+          {checking > 0 ? ` (${checking} need checking)` : ''} · <strong className="font-semibold text-neutral-900">{liveAdAccounts.toLocaleString()}</strong> active ad accounts ·{' '}
+          <strong className="font-semibold text-neutral-900">{selling.toLocaleString()}</strong> running a live campaign
           {showAll && ` · showing everything: ${LISTS.map(({ kind, list }) => `${data[list].length.toLocaleString()} ${KINDS[kind].plural.toLowerCase()}`).join(', ')}`}
         </p>
       )}
@@ -495,7 +555,7 @@ function AdminInfrastructure() {
             {search.trim()
               ? 'Nothing matches the search.'
               : hiddenCount && !showAll
-                ? 'Nothing is live. Turn on “Show all” to see dead, disabled and hidden records.'
+                ? 'Nothing is in use. Turn on “Include dead, disabled and hidden” to see the rest.'
                 : 'No profiles yet. Open AdsPower and press Add Profile Token to add the first one.'}
           </p>
         ) : view === 'map' ? (

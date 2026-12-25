@@ -6,13 +6,15 @@ import { useAuth } from '../../auth'
 import { api, ApiError, text } from '../../lib/api'
 import { button, input, Tip } from '../ui'
 import type { ConnectResult, FacebookLogin } from './facebookLogin'
-import { daysUntil, isLive, KINDS, linked, ownerOf, RELATED, tokenState, when, type Data, type Item, type Kind } from './model'
+import { daysUntil, isLive, KINDS, linked, needsCheck, ownerOf, RELATED, tokenState, when, type Data, type Item, type Kind } from './model'
 import { ItemBadges, ItemButton } from './parts'
 
 interface Notice {
   tone: 'success' | 'error' | 'info'
   title: string
   lines?: { text: string; bad?: boolean }[]
+  // a one-press way back from what was just done
+  undo?: () => void
 }
 
 const NOTICE_TONES = { success: 'bg-emerald-50 text-emerald-900', error: 'bg-red-50 text-red-800', info: 'bg-blue-50 text-blue-900' }
@@ -184,6 +186,8 @@ function Details({ item, data, onClose, onSelect, onChanged, facebook, connect, 
   const [renaming, setRenaming] = useState(false)
   const [name, setName] = useState(item.name)
   const [confirmingMaster, setConfirmingMaster] = useState(false)
+  // the AdsPower question before a login is stored from here, as the button at the top of the page asks it
+  const [confirmingLogin, setConfirmingLogin] = useState(false)
   const [pasting, setPasting] = useState(false)
   const [pasted, setPasted] = useState('')
   // the stored system user token, while an admin has chosen to look at it
@@ -221,11 +225,20 @@ function Details({ item, data, onClose, onSelect, onChanged, facebook, connect, 
     })
   }
 
-  const toggleHidden = () =>
+  // Hidden is one flag on the record: it takes the record off Infrastructure for everyone and deletes nothing
+  const setHidden = (hidden: boolean): Promise<void> =>
     run('hide', async () => {
-      await patch({ Hidden: !item.hidden })
-      return { tone: 'success', title: item.hidden ? 'Shown again.' : 'Hidden. Turn on “Show hidden” to see it in the list.' }
+      await patch({ Hidden: hidden })
+      return hidden
+        ? {
+            tone: 'success',
+            title: 'Hidden from Infrastructure, for everyone.',
+            lines: plain('Nothing was deleted, and it still shows on the other pages.', needsCheck(item) ? 'It stays on screen while it is on Check.' : 'To see it here again, turn on “Include dead, disabled and hidden”.'),
+            undo: () => void setHidden(false),
+          }
+        : { tone: 'success', title: 'Shown again.', undo: () => void setHidden(true) }
     })
+  const toggleHidden = () => setHidden(!item.hidden)
 
   const sync = () =>
     run('sync', async () => {
@@ -458,6 +471,11 @@ function Details({ item, data, onClose, onSelect, onChanged, facebook, connect, 
                 ))}
               </ul>
             )}
+            {notice.undo && (
+              <button type="button" onClick={notice.undo} disabled={Boolean(busy)} className="mt-1.5 text-xs font-semibold underline underline-offset-2">
+                Undo
+              </button>
+            )}
           </div>
         )}
 
@@ -506,13 +524,40 @@ function Details({ item, data, onClose, onSelect, onChanged, facebook, connect, 
                   {action('refresh', 'Refresh', 'Refreshing…', <RefreshCw className="size-4" />, refreshToken, !hasToken)}
                 </Tip>
               </div>
-              <div>
-                <Tip label={facebook.problem ?? 'Only from inside this profile’s AdsPower browser'}>
-                  {action('connect', 'Add Profile Token', 'Waiting for Facebook…', <LogIn className="size-4" />, connectLogin, !facebook.ready)}
-                </Tip>
-                <p className="mt-1.5 text-xs font-medium text-amber-800">
-                  Only press this inside the profile’s own AdsPower browser. From any other browser the token of whoever is logged in there gets stored instead.
+              <div className="rounded-md border border-amber-200 bg-amber-50 p-2.5">
+                <p className="text-xs font-medium text-amber-900">
+                  Only inside this profile’s own AdsPower browser. From any other browser the login of whoever is signed in to Facebook there gets stored instead.
                 </p>
+                {confirmingLogin ? (
+                  <div role="alertdialog" aria-label="AdsPower check" className="mt-2 rounded-md border border-amber-400 bg-white p-2.5 text-sm">
+                    <p>
+                      You are adding a Facebook login for <strong className="font-semibold">{item.name}</strong>. Is this page open in <strong className="font-semibold">{item.name}’s</strong>{' '}
+                      AdsPower browser, with Facebook signed in as {item.name}?
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <button type="button" autoFocus onClick={() => setConfirmingLogin(false)} className={button.secondary}>
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(busy)}
+                        onClick={() => {
+                          setConfirmingLogin(false)
+                          void connectLogin()
+                        }}
+                        className={button.primary}
+                      >
+                        Yes, continue as {item.name}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="mt-2">
+                    <Tip label={facebook.problem ?? 'Asks first: only from inside this profile’s AdsPower browser'}>
+                      {action('connect', 'Add Profile Token', 'Waiting for Facebook…', <LogIn className="size-4" />, () => setConfirmingLogin(true), !facebook.ready)}
+                    </Tip>
+                  </div>
+                )}
               </div>
             </Fold>
 
@@ -618,7 +663,7 @@ function Details({ item, data, onClose, onSelect, onChanged, facebook, connect, 
       <footer className="flex items-center justify-between gap-2 border-t border-neutral-200 px-5 py-3">
         {action(
           'hide',
-          item.hidden ? 'Unhide' : 'Hide',
+          item.hidden ? 'Show again' : 'Hide from Infrastructure',
           'Saving…',
           item.hidden ? <Eye className="size-4" /> : <EyeOff className="size-4" />,
           toggleHidden,

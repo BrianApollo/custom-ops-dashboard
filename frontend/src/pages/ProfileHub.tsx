@@ -143,13 +143,23 @@ function Hub() {
   // The other records the open one could be merged with: the ones that look like the same person first
   // (same name, or the same UID), then the rest by name.
   const others = useMemo(() => {
-    const plain = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '')
+    const plain = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+    // the real Facebook UID a profile arrived with; the app's own id for it is a different number and proves nothing
+    const realUid = (item: ApiRecord) => text(item, F.fbUid) || text(item, F.uid)
     const open = records.find((item) => item.id === selectedId)
-    const alike = (item: ApiRecord) => Boolean(open) && ((plain(text(item, F.name)) !== '' && plain(text(item, F.name)) === plain(text(open!, F.name))) || (uidOf(item) !== '' && uidOf(item) === uidOf(open!)))
+    const match = (item: ApiRecord) =>
+      !open
+        ? undefined
+        : realUid(item) !== '' && realUid(item) === realUid(open)
+          ? ('uid' as const)
+          : plain(text(item, F.name)) !== '' && plain(text(item, F.name)) === plain(text(open, F.name))
+            ? ('name' as const)
+            : undefined
+    const rank = (item: ApiRecord) => (match(item) === 'uid' ? 2 : match(item) === 'name' ? 1 : 0)
     return records
       .filter((item) => item.id !== selectedId)
-      .sort((a, b) => Number(alike(b)) - Number(alike(a)) || displayName(a).localeCompare(displayName(b)))
-      .map((item) => ({ id: item.id, label: displayName(item), detail: uidOf(item), alike: alike(item) }))
+      .sort((a, b) => rank(b) - rank(a) || displayName(a).localeCompare(displayName(b)))
+      .map((item) => ({ id: item.id, label: displayName(item), detail: realUid(item) ? `UID ${realUid(item)}` : text(item, F.profileId) ? `App id ${text(item, F.profileId)}` : 'no UID', match: match(item) }))
   }, [records, selectedId])
 
   // after a merge: the removed record is dropped here, the kept one is read again and opened
