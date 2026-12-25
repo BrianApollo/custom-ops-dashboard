@@ -48,7 +48,7 @@ const GROUP_TONE: Record<Kind, string> = {
 }
 
 // The whole setup as one picture, read left to right: pages, profiles and business managers
-// down the first column, then ad accounts, then pixels, with a line for every link between them.
+// in the first column (each a block of cards side by side), then ad accounts, then pixels, with a line for every link between them.
 // Pointing at a card picks out what it is connected to; clicking one leaves only that
 // (`focus`), and right-clicking one opens its menu.
 export function Map({ data, search, showAll, focus: kept, selectedKey, onSelect }: Props) {
@@ -241,7 +241,8 @@ export function Map({ data, search, showAll, focus: kept, selectedKey, onSelect 
         <div className="relative flex flex-col items-center gap-14">
           {group('page', 'flex flex-wrap justify-center gap-2')}
           {group('profile', 'flex flex-wrap justify-center gap-2')}
-          {group('bm', 'flex flex-col gap-2')}
+          {/* side by side like the pages and profiles above them (Jay, 2026-12-26), not one long column */}
+          {group('bm', 'flex flex-wrap justify-center gap-2')}
         </div>
         <div className="relative">{group('adAccount', 'flex flex-col gap-2')}</div>
         <div className="relative">{group('pixel', 'flex flex-col gap-2')}</div>
