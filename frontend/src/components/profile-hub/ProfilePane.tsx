@@ -40,7 +40,7 @@ interface Props {
   onDraft: (update: (draft: Draft) => Draft) => void
   // blank Received values being typed in; held by the page so they are still there after another profile was looked at
   receivedDraft: Received
-  onReceivedDraft: (next: Received) => void
+  onReceivedDraft: (update: (draft: Received) => Received) => void
   // the record as stored after a write
   onSaved: (record: ApiRecord) => void
   // the profile was deleted on the server
@@ -202,7 +202,8 @@ export function ProfilePane({ record, draft, onDraft, receivedDraft, onReceivedD
     const added = Object.fromEntries(Object.entries(receivedDraft).filter(([key, v]) => v && v.trim() && !received[key as ReceivedKey]).map(([key, v]) => [key, v!.trim()]))
     if (Object.keys(added).length === 0) return
     if (await patch({ [F.original]: JSON.stringify({ ...received, ...added }, null, 2) })) {
-      setReceivedDraft({})
+      // only what was sent and not typed over since (the pane may have been left and reopened while the save was on its way)
+      setReceivedDraft((before) => Object.fromEntries(Object.entries(before).filter(([key, value]) => !(key in added && (added as Record<string, string>)[key] === value?.trim()))))
       if (!dirty) setEditing(false)
     }
   }
@@ -258,9 +259,9 @@ export function ProfilePane({ record, draft, onDraft, receivedDraft, onReceivedD
       // nothing was delivered: blank until Edit is pressed
       <span className="min-h-7 flex-1" />
     ) : multiline ? (
-      <textarea rows={2} value={receivedDraft[key] ?? ''} placeholder="Not supplied · locks once saved" disabled={busy} onChange={(e) => setReceivedDraft({ ...receivedDraft, [key]: e.target.value })} className={`${inputClass} ${MONO}`} />
+      <textarea rows={2} value={receivedDraft[key] ?? ''} placeholder="Not supplied · locks once saved" disabled={busy} onChange={(e) => setReceivedDraft((before) => ({ ...before, [key]: e.target.value }))} className={`${inputClass} ${MONO}`} />
     ) : (
-      <input value={receivedDraft[key] ?? ''} autoComplete="off" placeholder="Not supplied · locks once saved" disabled={busy} onChange={(e) => setReceivedDraft({ ...receivedDraft, [key]: e.target.value })} className={`${inputClass} ${mono ? MONO : ''}`} />
+      <input value={receivedDraft[key] ?? ''} autoComplete="off" placeholder="Not supplied · locks once saved" disabled={busy} onChange={(e) => setReceivedDraft((before) => ({ ...before, [key]: e.target.value }))} className={`${inputClass} ${mono ? MONO : ''}`} />
     )
 
   const currentCell = (field: string, mono = false, multiline = false) =>
@@ -690,7 +691,7 @@ export function ProfilePane({ record, draft, onDraft, receivedDraft, onReceivedD
                 disabled={busy}
                 onClick={() => {
                   onDraft(() => ({}))
-                  setReceivedDraft({})
+                  setReceivedDraft(() => ({}))
                   setEditing(false)
                 }}
                 className={button.secondary}

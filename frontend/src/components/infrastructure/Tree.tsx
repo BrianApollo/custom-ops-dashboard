@@ -23,11 +23,14 @@ export function Tree({ data, tree, selectedKey, onSelect, searching }: TreeProps
   // never turns "opened" into "closed"
   const [opened, setOpened] = useState<Set<string>>(new Set())
   const folded = narrow && !selectedKey
-  const isOpen = (path: string) => searching || (folded ? opened.has(path) : !closed.has(path))
+  // on a narrow screen a branch closed while one record was selected is not still closed under the next selection
+  const mark = (path: string) => (narrow && selectedKey ? `${selectedKey}|${path}` : path)
+  const isOpen = (path: string) => searching || (folded ? opened.has(path) : !closed.has(mark(path)))
   const toggle = (path: string) =>
     (folded ? setOpened : setClosed)((before) => {
       const next = new Set(before)
-      if (!next.delete(path)) next.add(path)
+      const key = folded ? path : mark(path)
+      if (!next.delete(key)) next.add(key)
       return next
     })
 

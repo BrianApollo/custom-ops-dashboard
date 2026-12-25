@@ -264,7 +264,7 @@ function Hub() {
               draft={drafts[record.id] ?? {}}
               onDraft={(update) => setDrafts((current) => ({ ...current, [record.id]: update(current[record.id] ?? {}) }))}
               receivedDraft={receivedDrafts[record.id] ?? {}}
-              onReceivedDraft={(next) => setReceivedDrafts((current) => ({ ...current, [record.id]: next }))}
+              onReceivedDraft={(update) => setReceivedDrafts((current) => ({ ...current, [record.id]: update(current[record.id] ?? {}) }))}
               onSaved={stored}
               onDeleted={removed}
               linkNames={linkNames}
