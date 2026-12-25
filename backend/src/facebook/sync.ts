@@ -67,10 +67,18 @@ async function accountPixels(client: FacebookClient, fbAccount: string, listedBy
 
 // The campaigns on an ad account, with their ad sets (budget, end) and their ads (review state), read the same way
 // as its pixels. Stored on the account, so only a whole list will do.
-const CAMPAIGN_FIELDS =
-  'id,name,objective,effective_status,daily_budget,start_time,created_time,adsets.limit(50){effective_status,daily_budget,end_time},ads.limit(200){effective_status}'
+const ADSET_FIELDS = 'effective_status,daily_budget,end_time'
+const CAMPAIGN_FIELDS = `id,name,objective,effective_status,daily_budget,start_time,created_time,adsets.limit(50){${ADSET_FIELDS}},ads.limit(200){effective_status}`
 async function accountCampaigns(client: FacebookClient, fbAccount: string, listedBy: string | undefined) {
-  const read = (c: FacebookClient) => c.list(`act_${fbAccount}/campaigns`, { fields: CAMPAIGN_FIELDS, limit: 50 }, { whole: true })
+  const read = async (c: FacebookClient) => {
+    const campaigns = await c.list(`act_${fbAccount}/campaigns`, { fields: CAMPAIGN_FIELDS, limit: 50 }, { whole: true })
+    // Whether a campaign runs is decided by its ad sets, so a campaign whose ad sets did not all come with it has
+    // them read on their own, whole. If that cannot be done the account's read fails and what was stored is kept.
+    for (const campaign of campaigns) {
+      if (campaign.adsets?.paging?.next) campaign.adsets = { data: await c.list(`${campaign.id}/adsets`, { fields: ADSET_FIELDS, limit: 200 }, { whole: true }) }
+    }
+    return campaigns
+  }
   try {
     return await read(client)
   } catch (error) {
@@ -82,23 +90,24 @@ async function accountCampaigns(client: FacebookClient, fbAccount: string, liste
 
 // What the dashboard keeps of one campaign. `budget` is per day in the account's currency (the campaign's own, or
 // its running ad sets' together); `sets` is how many of its ad sets are switched on (a campaign left on with every
-// ad set paused runs nothing); `ends` is set only when every running ad set has an end, and is the latest one;
-// `sets` and `ads` are null when Facebook did not give them all.
+// ad set paused runs nothing); `ends` is set only when every running ad set has an end, and is the latest one.
+// It is given every ad set of the campaign (see accountCampaigns) and refuses to guess from part of them;
+// `ads` is null when Facebook did not give them all (they only feed the review counts).
 export interface CampaignNote {
   id: string
   name: string
   objective: string
   status: string
   budget: number | null
-  sets: number | null
+  sets: number
   started: string | null
   ends: string | null
   ads: { total: number; approved: number; rejected: number; review: number } | null
 }
 export function campaignNote(c: FbObject): CampaignNote {
+  if (c.adsets?.paging?.next) throw new ApiError(502, 'facebook_error', `Facebook did not give every ad set of campaign ${c.id}`)
   const sets = ((c.adsets?.data as FbObject[] | undefined) ?? []).filter((set) => set.effective_status === 'ACTIVE')
-  const setsWhole = !c.adsets?.paging?.next
-  const cents = c.daily_budget ? Number(c.daily_budget) : setsWhole ? sets.reduce((sum, set) => sum + (Number(set.daily_budget) || 0), 0) : 0
+  const cents = c.daily_budget ? Number(c.daily_budget) : sets.reduce((sum, set) => sum + (Number(set.daily_budget) || 0), 0)
   const ends = sets.map((set) => isoTime(set.end_time))
   const ads = (c.ads?.data as FbObject[] | undefined) ?? []
   const count = (...states: string[]) => ads.filter((ad) => states.includes(ad.effective_status)).length
@@ -108,10 +117,9 @@ export function campaignNote(c: FbObject): CampaignNote {
     objective: String(c.objective ?? ''),
     status: String(c.effective_status ?? ''),
     budget: cents > 0 ? cents / 100 : null,
-    // when Facebook did not give every ad set: at least the ones seen switched on, else not known
-    sets: setsWhole || sets.length ? sets.length : null,
+    sets: sets.length,
     started: isoTime(c.start_time) ?? isoTime(c.created_time),
-    ends: setsWhole && sets.length && ends.every((end) => end !== null) ? (ends as string[]).sort().at(-1)! : null,
+    ends: sets.length && ends.every((end) => end !== null) ? (ends as string[]).sort().at(-1)! : null,
     ads: c.ads?.paging?.next
       ? null
       : { total: ads.length, approved: count('ACTIVE', 'PREAPPROVED'), rejected: count('DISAPPROVED'), review: count('PENDING_REVIEW', 'IN_PROCESS') },
