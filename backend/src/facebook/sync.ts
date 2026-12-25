@@ -81,14 +81,16 @@ async function accountCampaigns(client: FacebookClient, fbAccount: string, liste
 }
 
 // What the dashboard keeps of one campaign. `budget` is per day in the account's currency (the campaign's own, or
-// its running ad sets' together); `ends` is set only when every running ad set has an end, and is the latest one;
-// `ads` is null when Facebook did not give them all.
+// its running ad sets' together); `sets` is how many of its ad sets are switched on (a campaign left on with every
+// ad set paused runs nothing); `ends` is set only when every running ad set has an end, and is the latest one;
+// `sets` and `ads` are null when Facebook did not give them all.
 export interface CampaignNote {
   id: string
   name: string
   objective: string
   status: string
   budget: number | null
+  sets: number | null
   started: string | null
   ends: string | null
   ads: { total: number; approved: number; rejected: number; review: number } | null
@@ -106,6 +108,8 @@ export function campaignNote(c: FbObject): CampaignNote {
     objective: String(c.objective ?? ''),
     status: String(c.effective_status ?? ''),
     budget: cents > 0 ? cents / 100 : null,
+    // when Facebook did not give every ad set: at least the ones seen switched on, else not known
+    sets: setsWhole || sets.length ? sets.length : null,
     started: isoTime(c.start_time) ?? isoTime(c.created_time),
     ends: setsWhole && sets.length && ends.every((end) => end !== null) ? (ends as string[]).sort().at(-1)! : null,
     ads: c.ads?.paging?.next
@@ -265,19 +269,6 @@ async function syncWithToken(profileId: string, actorId: string | null) {
         }
       }),
     )
-    // The campaigns on every account that is not gone. `campaigns` is undefined for an account whose list could
-    // not be read (or was not whole): it keeps what was stored, with the time it was stored.
-    const campaignReads = await Promise.all(
-      [...allAccounts]
-        .filter(([, account]) => !GONE.has(Number(account.account_status)))
-        .map(async ([fb]) => {
-          try {
-            return { fb, campaigns: (await accountCampaigns(client, fb, listedBy.get(fb))).map(campaignNote) }
-          } catch {
-            return { fb, campaigns: undefined }
-          }
-        }),
-    )
     const allPixels = new Map<string, FbObject>()
     for (const { pixels } of pixelReads) for (const pixel of pixels ?? []) if (!allPixels.has(pixel.id)) allPixels.set(pixel.id, pixel)
 
@@ -379,18 +370,6 @@ async function syncWithToken(profileId: string, actorId: string | null) {
       }
     })
 
-    await step('Campaigns', async () => {
-      const read = campaignReads.filter((r) => r.campaigns !== undefined)
-      const statements = read.map(({ fb, campaigns }) =>
-        sql('UPDATE ad_accounts SET campaigns = ?, campaigns_synced = ? WHERE id = ?', JSON.stringify(campaigns), now, accountIds.idOf(fb)),
-      )
-      if (statements.length) await batch(statements)
-      const unread = campaignReads.length - read.length
-      const running = read.reduce((sum, r) => sum + r.campaigns!.filter((c) => c.status === 'ACTIVE').length, 0)
-      log.push({ message: `Read the campaigns of ${read.length} ad account(s): ${running} switched on`, level: 'success' })
-      if (unread) log.push({ message: `The campaigns of ${unread} ad account(s) could not be read; what was stored was kept`, level: 'info' })
-    })
-
     await step('Pixels', async () => {
       const pixelIds = await recordIds('pixels', 'pixel_id', [...allPixels.keys()])
       const pixelStatements = [...allPixels.values()].map((pixel) => {
@@ -455,6 +434,33 @@ async function syncWithToken(profileId: string, actorId: string | null) {
       sql('UPDATE profiles SET last_sync = ?, updated_at = ? WHERE id = ?', now, now, profileId),
       auditStatement(now, actorId, 'facebook_sync', 'profiles', profileId, counts),
     ])
+
+    // Last, after everything the sync has always done is saved: the campaigns on every account that is not gone
+    // (what runs there decides where the Ad Accounts page files it). An account whose list could not be read, or
+    // was not whole, keeps what was stored with the time it was stored; this profile may simply not be allowed
+    // to read it, so that is not an error of the sync. The page shows each account's own "last checked".
+    await step('Campaigns', async () => {
+      const reads = await Promise.all(
+        [...allAccounts]
+          .filter(([, account]) => !GONE.has(Number(account.account_status)))
+          .map(async ([fb]) => {
+            try {
+              return { fb, campaigns: (await accountCampaigns(client, fb, listedBy.get(fb))).map(campaignNote) }
+            } catch {
+              return { fb, campaigns: undefined }
+            }
+          }),
+      )
+      const read = reads.filter((r) => r.campaigns !== undefined)
+      const statements = read.map(({ fb, campaigns }) =>
+        sql('UPDATE ad_accounts SET campaigns = ?, campaigns_synced = ? WHERE id = ?', JSON.stringify(campaigns), now, accountIds.idOf(fb)),
+      )
+      if (statements.length) await batch(statements)
+      const running = read.reduce((sum, r) => sum + r.campaigns!.filter((c) => c.status === 'ACTIVE').length, 0)
+      log.push({ message: `Read the campaigns of ${read.length} ad account(s): ${running} switched on`, level: 'success' })
+      const unread = reads.length - read.length
+      if (unread) log.push({ message: `The campaigns of ${unread} ad account(s) could not be read with this profile; what was stored was kept`, level: 'info' })
+    })
     log.push({
       message: counts.errors ? `Sync finished with ${counts.errors} error(s)` : 'Sync complete',
       level: counts.errors ? 'error' : 'success',

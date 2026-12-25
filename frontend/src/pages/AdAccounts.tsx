@@ -33,6 +33,8 @@ export function AdAccounts() {
   const [query, setQuery] = useState('')
   const [notice, setNotice] = useState<{ tone: 'good' | 'bad'; text: string }>()
   const [syncing, setSyncing] = useState<{ done: number; total: number; name: string }>()
+  // when the last Sync pressed on this page began: an account not read since then is marked
+  const [lastSync, setLastSync] = useState<number>()
 
   // which setup each ad account sits in
   const setupOf = useMemo(() => {
@@ -48,8 +50,8 @@ export function AdAccounts() {
   const filed = useMemo(() => {
     const now = Date.now()
     const out: Record<Section, { account: Item; campaigns: Campaign[]; running: Campaign[] }[]> = { live: [], pagelikes: [], preparing: [], dead: [] }
+    // every account has a place, the ones hidden on Infrastructure too (they carry a small "hidden" mark)
     for (const account of data?.adAccounts ?? []) {
-      if (account.hidden) continue
       const campaigns = campaignsOf(account)
       out[sectionOf(account, now)].push({ account, campaigns, running: campaigns.filter((campaign) => isRunning(campaign, now)) })
     }
@@ -75,8 +77,15 @@ export function AdAccounts() {
   const card = (account: Item) => text(account.record, 'Card')
   const ourCard = (account: Item) => (cards.records ?? []).find((record) => record.id === ((account.record.fields['Our Card'] as string[] | undefined) ?? [])[0])
   const checked = (account: Item) => short(text(account.record, 'Campaigns Checked'))
-  const money = (account: Item, amount: number | null) =>
-    amount === null ? '' : new Intl.NumberFormat('en-US', { style: 'currency', currency: text(account.record, 'Currency') || 'USD', maximumFractionDigits: 0 }).format(amount)
+  const currencyOf = (account: Item) => text(account.record, 'Currency') || 'USD'
+  const inCurrency = (currency: string, amount: number) => {
+    try {
+      return new Intl.NumberFormat('en-US', { style: 'currency', currency, maximumFractionDigits: 0 }).format(amount)
+    } catch {
+      return `${Math.round(amount).toLocaleString('en-US')} ${currency}`
+    }
+  }
+  const money = (account: Item, amount: number | null) => (amount === null ? '' : inCurrency(currencyOf(account), amount))
   const bmsOf = (account: Item) =>
     [...new Set([...((account.record.fields['Linked BM'] as string[] | undefined) ?? []), ...((account.record.fields['Owner BM'] as string[] | undefined) ?? [])])]
       .flatMap((id) => data.byKey.get(itemKey('bm', id)) ?? [])
@@ -86,7 +95,20 @@ export function AdAccounts() {
   const rows = filed[tab].filter(({ account, campaigns }) => !words || account.haystack.includes(words) || campaigns.some((campaign) => campaign.name.toLowerCase().includes(words)))
   const unseen = filed.live.filter(({ account }) => seen(account) === false).length
   const noCard = filed.live.filter(({ account }) => !card(account)).length
-  const dayTotal = filed.live.reduce((sum, row) => sum + row.running.filter(isSales).reduce((s, campaign) => s + (campaign.budget ?? 0), 0), 0)
+  // budgets a day, one total per currency (an account bills in its own)
+  const dayTotals = new Map<string, number>()
+  for (const { account, running } of filed.live) {
+    const sum = running.filter(isSales).reduce((s, campaign) => s + (campaign.budget ?? 0), 0)
+    if (sum) dayTotals.set(currencyOf(account), (dayTotals.get(currencyOf(account)) ?? 0) + sum)
+  }
+  const dayTotal = [...dayTotals].map(([currency, amount]) => inCurrency(currency, amount)).join(' + ')
+  // An account that is not gone and whose campaigns were not read in the last hours may be filed on old news.
+  const DAY = 24 * 60 * 60 * 1000
+  const stale = (account: Item) => {
+    const at = Date.parse(text(account.record, 'Campaigns Checked'))
+    return !isDown(account) && (Number.isNaN(at) || at < (lastSync ?? Date.now() - DAY))
+  }
+  const missed = lastSync ? SECTIONS.flatMap(({ key }) => filed[key]).filter(({ account }) => stale(account)).map(({ account }) => account.name) : []
 
   // The existing per-profile sync, one profile after another (as "Sync all" on Infrastructure does): it re-reads
   // every account's status and campaigns, and the page then files the accounts again.
@@ -94,11 +116,13 @@ export function AdAccounts() {
     if (!data || syncing) return
     const profiles = data.profiles.filter((profile) => profile.record.fields.hasToken && !isDeadProfile(profile))
     setNotice(undefined)
+    const began = Date.now()
     const failed: string[] = []
     for (const [index, profile] of profiles.entries()) {
       setSyncing({ done: index, total: profiles.length, name: profile.name })
       try {
-        await api(`/facebook/profiles/${profile.id}/sync`, { method: 'POST' })
+        const { counts } = await api<{ counts: { errors: number } }>(`/facebook/profiles/${profile.id}/sync`, { method: 'POST' })
+        if (counts.errors) failed.push(`${profile.name} (part of it)`)
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) {
           setSyncing(undefined)
@@ -108,6 +132,7 @@ export function AdAccounts() {
       }
     }
     setSyncing(undefined)
+    setLastSync(began)
     setNotice(
       failed.length
         ? { tone: 'bad', text: `Checked ${profiles.length - failed.length} of ${profiles.length} profiles. Could not check: ${failed.join(', ')}.` }
@@ -120,6 +145,7 @@ export function AdAccounts() {
     <th scope="row" className={`${TD} text-left font-medium`}>
       <span className={isDown(account) ? 'text-red-600 line-through' : ''}>{account.name}</span>
       {account.status && account.status !== 'Active' && <span className={`ml-2 text-xs font-medium ${isDown(account) ? 'text-red-600' : 'text-amber-600'}`}>{account.status}</span>}
+      {account.hidden && <span className="ml-2 rounded border border-neutral-300 px-1 text-[10px] font-medium text-neutral-500 uppercase">hidden</span>}
       <span className="block text-xs font-normal text-neutral-400">{account.fbId}</span>
     </th>
   )
@@ -150,12 +176,16 @@ export function AdAccounts() {
     )
   }
   const setupCell = (account: Item) => <td className={`${TD} text-neutral-600`}>{setupOf.get(account.id)?.join(', ') ?? <span className="text-neutral-400">None</span>}</td>
-  const checkedCell = (account: Item) => <td className={`${TD} whitespace-nowrap text-neutral-600`}>{checked(account) || <span className="text-amber-600">Not checked yet</span>}</td>
+  const checkedCell = (account: Item) => (
+    <td className={`${TD} whitespace-nowrap ${stale(account) ? 'font-medium text-amber-600' : 'text-neutral-600'}`} title={stale(account) ? 'Not read from Facebook lately: this row may be old news' : undefined}>
+      {checked(account) || 'Not checked yet'}
+    </td>
+  )
   const spentCell = (account: Item) => (
     <td className={TD}>
       <span className="flex items-center gap-2 whitespace-nowrap text-neutral-600">
         <Spend account={account} />
-        {new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(stageOf(account).spent)}
+        {money(account, stageOf(account).spent)}
       </span>
     </td>
   )
@@ -361,9 +391,9 @@ export function AdAccounts() {
             </ToggleGroup.Item>
           ))}
         </ToggleGroup.Root>
-        {tab === 'live' && dayTotal > 0 && (
+        {tab === 'live' && dayTotal && (
           <Count n={filed.live.length} tone="good">
-            live · {new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(dayTotal)} a day in budgets
+            live · {dayTotal} a day in budgets
           </Count>
         )}
         {tab === 'live' &&
@@ -397,6 +427,12 @@ export function AdAccounts() {
       {notice && (
         <p role={notice.tone === 'bad' ? 'alert' : 'status'} className={`mt-3 text-sm ${notice.tone === 'bad' ? 'text-red-700' : 'text-emerald-700'}`}>
           {notice.text}
+        </p>
+      )}
+      {!syncing && missed.length > 0 && (
+        <p role="alert" className="mt-2 text-sm text-amber-700">
+          {missed.length} ad account{missed.length === 1 ? '' : 's'} could not be read in that sync, so {missed.length === 1 ? 'its row' : 'their rows'} may be old news (the date in orange): {missed.slice(0, 8).join(', ')}
+          {missed.length > 8 ? ` and ${missed.length - 8} more` : ''}.
         </p>
       )}
 

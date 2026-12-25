@@ -119,6 +119,8 @@ export interface Campaign {
   status: string
   // per day, in the account's currency
   budget: number | null
+  // how many of its ad sets are switched on; null when not known
+  sets?: number | null
   started: string | null
   // set only when every running ad set has an end date
   ends: string | null
@@ -142,8 +144,14 @@ export function campaignsOf(account: Item): Campaign[] {
 }
 // a real campaign sells; anything else we run (engagement, traffic) is a page-like warm-up
 export const isSales = (campaign: Campaign) => campaign.objective === 'OUTCOME_SALES' || campaign.objective === 'CONVERSIONS'
-// switched on, and not past the end its ad sets were given (a warm-up ends itself after a day)
-export const isRunning = (campaign: Campaign, now: number) => campaign.status === 'ACTIVE' && (!campaign.ends || Date.parse(campaign.ends) > now)
+// Switched on, with an ad set switched on (staff end a warm-up by pausing its ad set), already started, and not
+// past the end its ad sets were given (a warm-up ends itself after a day). Where the sync could not tell how many
+// ad sets are on (`sets` null), the campaign's own state decides.
+export const isRunning = (campaign: Campaign, now: number) =>
+  campaign.status === 'ACTIVE' &&
+  campaign.sets !== 0 &&
+  (!campaign.started || Date.parse(campaign.started) <= now) &&
+  (!campaign.ends || Date.parse(campaign.ends) > now)
 export function sectionOf(account: Item, now: number): Section {
   if (isDown(account)) return 'dead'
   const running = campaignsOf(account).filter((campaign) => isRunning(campaign, now))
