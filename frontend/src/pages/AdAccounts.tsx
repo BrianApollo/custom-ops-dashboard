@@ -379,8 +379,8 @@ export function AdAccounts() {
     ),
   }
   const EMPTY: Record<Section, string> = {
-    live: 'No ad account has a live campaign running.',
-    pagelikes: 'No ad account is running page likes.',
+    live: 'No confirmed live campaigns.',
+    pagelikes: 'No confirmed page-like campaigns.',
     preparing: 'No ad account is waiting to be started.',
     help: 'No ad account needs help.',
     dead: 'No dead ad accounts.',

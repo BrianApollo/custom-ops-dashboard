@@ -145,7 +145,7 @@ export function helpReason(account: Item): string | undefined {
   if (status === 'PENDING_RISK_REVIEW') return 'Facebook is reviewing the account'
   if (status === 'PENDING_CLOSURE') return 'The account is being closed'
   if (status !== 'ACTIVE') return 'Facebook gave a status we do not know'
-  if (!account.record.fields['Campaigns Checked']) return 'Campaigns never read: no profile of ours could open it'
+  if (!account.record.fields['Campaigns Checked']) return 'Campaigns not checked yet: run Sync'
   return undefined
 }
 // newest first; an account the sync has not read campaigns for yet has none
