@@ -1,8 +1,9 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { matchesSearch } from '../../lib/search'
-import { TriangleAlert } from 'lucide-react'
-import { directAccounts, isLive, KINDS, needsCheck, LAYER, linked, ownerOf, statusTone, verificationMark, type Data, type Item, type Kind, type Tone } from './model'
-import { ItemMenu } from './ItemMenu'
+import { Info, TriangleAlert } from 'lucide-react'
+import { sectionOf } from '../fb-setup/model'
+import { directAccounts, isLive, isNormal, KINDS, needsCheck, LAYER, linked, ownerOf, statusTone, verificationMark, type Data, type Item, type Kind, type Tone } from './model'
+import { ItemMenu, useItemActions } from './ItemMenu'
 import { Badge } from './parts'
 
 interface Props {
@@ -57,14 +58,23 @@ export function Map({ data, search, showAll, focus: kept, selectedKey, onSelect 
   const [lines, setLines] = useState<Line[]>([])
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [pointed, setPointed] = useState<string>()
+  const actions = useItemActions()
+  // the ad accounts that run nothing (and need no help) are folded away until asked for: with nothing selected the
+  // column holds the ones in play, not every account Facebook still has active
+  const [idle, setIdle] = useState(false)
 
   // while one record is selected, what it is connected to is shown whatever was typed in the search
   const term = kept ? '' : search.trim().toLowerCase()
-  const { shown, edges } = useMemo(() => {
+  const { shown, edges, folded, foldable } = useMemo(() => {
     const visible = (items: Item[]) =>
       items.filter((item) => (showAll || needsCheck(item) || (!item.hidden && isLive(item))) && (!kept || kept.has(item.key)) && matchesSearch(term, item.haystack))
+    // in play = running a live campaign or page likes, or needing help (the Ad Accounts page's own filing)
+    const now = Date.now()
+    const inPlay = (item: Item) => sectionOf(item, now) !== 'preparing'
+    const accounts = visible(data.adAccounts)
+    const folding = !showAll && !kept && !term && !idle
     const shown: Record<Kind, Item[]> = {
-      adAccount: visible(data.adAccounts),
+      adAccount: folding ? accounts.filter(inPlay) : accounts,
       page: visible(data.pages),
       profile: visible(data.profiles),
       bm: visible(data.bms),
@@ -85,8 +95,8 @@ export function Map({ data, search, showAll, focus: kept, selectedKey, onSelect 
     for (const account of shown.adAccount) {
       for (const pixel of linked(data, account, 'pixel')) link(account, pixel, 'across')
     }
-    return { shown, edges }
-  }, [data, term, showAll, kept])
+    return { shown, edges, folded: folding ? accounts.length - shown.adAccount.length : 0, foldable: !showAll && !kept && !term ? accounts.filter((item) => !inPlay(item)).length : 0 }
+  }, [data, term, showAll, kept, idle])
 
   // The lines are drawn from where the cards actually ended up, so they are measured
   // after every layout and again whenever the picture changes size.
@@ -163,8 +173,18 @@ export function Map({ data, search, showAll, focus: kept, selectedKey, onSelect 
       item.kind === 'bm'
         ? 'No system user token stored. Open the owning profile in AdsPower and press Add BM Token.'
         : 'No access token stored. Open this profile in AdsPower and press Add Profile Token.'
+    // what it leads to, in place of the lines that are only drawn for the card pointed at
+    const live = (kind: Kind) => linked(data, item, kind).filter((other) => !other.hidden && isLive(other)).length
+    const many = (n: number, one: string, more: string) => (n ? [`${n} ${n === 1 ? one : more}`] : [])
+    const leads =
+      item.kind === 'profile'
+        ? [...many(live('bm'), 'BM', 'BMs'), ...many(live('adAccount'), 'account', 'accounts')].join(' · ')
+        : item.kind === 'bm'
+          ? many(live('adAccount'), 'account', 'accounts').join('')
+          : ''
     return (
-      <ItemMenu key={item.key} item={item}>
+      <div key={item.key} className="group relative">
+      <ItemMenu item={item}>
         <button
           ref={(element) => {
             if (element) cards.current.set(item.key, element)
@@ -177,7 +197,7 @@ export function Map({ data, search, showAll, focus: kept, selectedKey, onSelect 
           onBlur={() => setPointed(undefined)}
           aria-label={`${KINDS[item.kind].label} ${item.name}${owner ? `, owned by ${owner.name}` : ''}, show only what it is connected to`}
           aria-pressed={selectedKey === item.key}
-          className={`relative flex w-32 flex-col items-center gap-1 rounded-md border border-l-4 border-neutral-200 bg-white px-2 py-2 text-center text-xs shadow-sm transition-opacity hover:border-neutral-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${EDGE_TONE[item.status ? statusTone(item.status) : 'neutral']} ${selectedKey === item.key ? 'ring-2 ring-blue-700' : ''} ${dimmed ? 'opacity-30' : ''} ${item.hidden ? 'border-dashed' : ''}`}
+          className={`relative flex w-36 flex-col items-center gap-1 rounded-md border border-l-4 border-neutral-200 bg-white px-2 py-2 text-center text-xs shadow-sm transition-opacity hover:border-neutral-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${EDGE_TONE[item.status ? statusTone(item.status) : 'neutral']} ${selectedKey === item.key ? 'ring-2 ring-blue-700' : ''} ${dimmed ? 'opacity-30' : ''} ${item.hidden ? 'border-dashed' : ''}`}
         >
           {noToken && (
             <span className="absolute top-1 left-1" title={noTokenHint}>
@@ -198,9 +218,22 @@ export function Map({ data, search, showAll, focus: kept, selectedKey, onSelect 
               owned by {owner.name}
             </span>
           )}
-          {item.status && <Badge tone={statusTone(item.status)}>{item.status}</Badge>}
+          {leads && <span className="w-full truncate text-[11px] text-neutral-500">{leads}</span>}
+          {/* a card in its normal state carries no pill: only what is out of the ordinary does */}
+          {item.status && !isNormal(item) && <Badge tone={statusTone(item.status)}>{item.status}</Badge>}
         </button>
       </ItemMenu>
+        {/* the way into the details sidebar that does not need a right-click; shown on the card pointed at (always, where there is no pointer) */}
+        <button
+          type="button"
+          onClick={() => actions?.openDetails(item.key)}
+          aria-label={`Details of ${KINDS[item.kind].label.toLowerCase()} ${item.name}`}
+          title="Details"
+          className="absolute right-1 bottom-1 z-[1] flex size-5 items-center justify-center rounded text-neutral-400 opacity-0 group-hover:opacity-100 hover:bg-neutral-100 hover:text-neutral-900 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-blue-700 [@media(hover:none)]:opacity-100"
+        >
+          <Info className="size-3.5" />
+        </button>
+      </div>
     )
   }
 
@@ -213,7 +246,7 @@ export function Map({ data, search, showAll, focus: kept, selectedKey, onSelect 
         {shown[kind].length ? (
           <div className={layout}>{shown[kind].map(card)}</div>
         ) : (
-          <p className="w-32 text-center text-xs text-neutral-400">None</p>
+          <p className="w-36 text-center text-xs text-neutral-400">None</p>
         )}
       </section>
     )
@@ -239,7 +272,14 @@ export function Map({ data, search, showAll, focus: kept, selectedKey, onSelect 
           {/* side by side like the pages and profiles above them (Jay, 2026-12-26), not one long column */}
           {group('bm', 'flex flex-wrap justify-center gap-2')}
         </div>
-        <div className="relative">{group('adAccount', 'flex flex-col gap-2')}</div>
+        <div className="relative">
+          {group('adAccount', shown.adAccount.length > 10 ? 'grid grid-cols-2 gap-2' : 'flex flex-col gap-2')}
+          {foldable > 0 && (
+            <button type="button" onClick={() => setIdle(!idle)} aria-expanded={idle} className="mt-2 w-full rounded-md border border-dashed border-neutral-300 bg-white px-2 py-1.5 text-xs font-medium text-neutral-600 hover:border-neutral-400 hover:text-neutral-900">
+              {idle ? `Hide the ${foldable} that run nothing` : `Show ${folded} more that run nothing`}
+            </button>
+          )}
+        </div>
         <div className="relative">{group('pixel', 'flex flex-col gap-2')}</div>
       </div>
     </div>

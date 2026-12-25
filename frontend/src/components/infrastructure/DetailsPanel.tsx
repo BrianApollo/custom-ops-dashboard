@@ -6,7 +6,7 @@ import { useAuth } from '../../auth'
 import { api, ApiError, text } from '../../lib/api'
 import { button, input, Tip } from '../ui'
 import type { ConnectResult, FacebookLogin } from './facebookLogin'
-import { daysUntil, isLive, KINDS, linked, needsCheck, ownerOf, RELATED, tokenState, when, type Data, type Item, type Kind } from './model'
+import { daysUntil, isDeadProfile, isLive, KINDS, linked, needsCheck, ownerOf, RELATED, tokenNeed, tokenState, when, type Data, type Item, type Kind } from './model'
 import { ItemBadges, ItemButton } from './parts'
 
 interface Notice {
@@ -263,32 +263,24 @@ function Details({ item, data, onClose, onSelect, onChanged, facebook, connect, 
     // only a new request starts a sync, not a reload of the lists
   }, [syncRequest])
 
-  const checkToken = () =>
-    run('check', async () => {
-      const res = await api<{ valid: boolean; name: string | null; fbUserId: string | null; error: string | null }>(`${facebookPath}/token/check`)
-      return res.valid
-        ? { tone: 'success', title: `Facebook accepts this token. It belongs to ${res.name} (${res.fbUserId}).` }
-        : { tone: 'error', title: 'Facebook rejected this token.', lines: plain(res.error) }
-    })
-
-  const validateToken = () =>
-    run('validate', async () => {
-      const res = await api<{ isValid: boolean; expiresOn: string | null; scopes?: string[]; fbUserId?: string | null }>(
-        `${facebookPath}/token/validate`,
-        { method: 'POST' },
-      )
-      if (!res.isValid) {
-        return {
-          tone: 'error',
-          title: 'Facebook says this token is invalid or expired.',
-          lines: plain('Connect the Facebook login again to store a new one.'),
-        }
+  // One test in place of the old Check and Validate: is the token still good and until when (Facebook's answer is
+  // saved on the profile), and whose it is.
+  const testToken = () =>
+    run('test', async () => {
+      const valid = await api<{ isValid: boolean; expiresOn: string | null; scopes?: string[] }>(`${facebookPath}/token/validate`, { method: 'POST' })
+      if (!valid.isValid) {
+        return { tone: 'error', title: 'Facebook says this token is invalid or expired.', lines: plain('Add the token again from inside the profile’s AdsPower browser.') }
       }
-      const days = res.expiresOn ? daysUntil(res.expiresOn) : undefined
+      const who = await api<{ valid: boolean; name: string | null; fbUserId: string | null; error: string | null }>(`${facebookPath}/token/check`)
+      const days = valid.expiresOn ? daysUntil(valid.expiresOn) : undefined
       return {
-        tone: 'success',
-        title: res.expiresOn ? `Token is valid until ${res.expiresOn}${days === undefined ? '' : ` (${days} days left)`}.` : 'Token is valid and has no expiry date.',
-        lines: plain(res.scopes?.length ? `Permissions: ${res.scopes.join(', ')}` : undefined),
+        tone: who.valid ? 'success' : 'error',
+        title: who.valid ? `The token works. It belongs to ${who.name} (${who.fbUserId}).` : 'Facebook rejected this token.',
+        lines: plain(
+          valid.expiresOn ? `Good until ${valid.expiresOn}${days === undefined ? '' : ` (${days} days left)`}.` : 'It has no expiry date.',
+          valid.scopes?.length ? `Permissions: ${valid.scopes.join(', ')}` : undefined,
+          who.error,
+        ),
       }
     })
 
@@ -390,6 +382,46 @@ function Details({ item, data, onClose, onSelect, onChanged, facebook, connect, 
   )
 
   const token = item.kind === 'profile' ? tokenState(item.record) : undefined
+  const need = tokenNeed(item)
+  // Add Profile Token with its AdsPower warning and question. It sits at the top when the token's state asks for
+  // it (none stored, refused, running out) and under More when the token is fine.
+  const addToken = (
+    <div className="rounded-md border border-amber-200 bg-amber-50 p-2.5">
+      <p className="text-xs font-medium text-amber-900">
+        Only inside this profile’s own AdsPower browser. From any other browser the login of whoever is signed in to Facebook there gets stored instead.
+      </p>
+      {confirmingLogin ? (
+        <div role="alertdialog" aria-label="AdsPower check" className="mt-2 rounded-md border border-amber-400 bg-white p-2.5 text-sm">
+          <p>
+            You are adding a Facebook login for <strong className="font-semibold">{item.name}</strong>. Is this page open in <strong className="font-semibold">{item.name}’s</strong> AdsPower
+            browser, with Facebook signed in as {item.name}?
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button type="button" autoFocus onClick={() => setConfirmingLogin(false)} className={button.secondary}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={Boolean(busy)}
+              onClick={() => {
+                setConfirmingLogin(false)
+                void connectLogin()
+              }}
+              className={button.primary}
+            >
+              Yes, continue as {item.name}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="mt-2">
+          <Tip label={facebook.problem ?? 'Asks first: only from inside this profile’s AdsPower browser'}>
+            {action('connect', need === 'none' ? 'Add the token again' : 'Add Profile Token', 'Waiting for Facebook…', <LogIn className="size-4" />, () => setConfirmingLogin(true), !facebook.ready)}
+          </Tip>
+        </div>
+      )}
+    </div>
+  )
   const isMaster = item.kind === 'profile' && data.masterProfileId === item.id
   const systemUserCreated = when(text(item.record, 'System User Created'))
 
@@ -479,6 +511,38 @@ function Details({ item, data, onClose, onSelect, onChanged, facebook, connect, 
           </div>
         )}
 
+        {item.kind === 'profile' && token && (
+          <div className="space-y-2" data-need={need}>
+            <p className={`text-sm ${need === 'reconnect' ? 'font-medium text-red-700' : need === 'none' ? 'text-neutral-700' : 'font-medium text-amber-800'}`}>
+              {isDeadProfile(item)
+                ? `Marked ${item.status}: it is not synced.`
+                : need === 'add'
+                  ? 'No Facebook token is stored yet, so nothing can be synced.'
+                  : need === 'reconnect'
+                    ? 'Facebook does not accept the stored token. Add it again from inside this profile’s AdsPower browser.'
+                    : need === 'renew'
+                      ? `${token.detail} Renew it now; if the date does not move, add the token again in AdsPower.`
+                      : token.detail}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {hasToken && !isDeadProfile(item) && (
+                <Tip label="Reads this profile’s Business Managers, ad accounts, pixels and pages from Facebook again. Links Facebook no longer lists are removed; no record is deleted.">
+                  {action('sync', 'Sync from Facebook', 'Syncing…', <RefreshCw className={`size-4 ${busy === 'sync' ? 'animate-spin' : ''}`} />, sync)}
+                </Tip>
+              )}
+              {need === 'renew' && (
+                <Tip label="Trades the stored token for a new long-lived one">{action('refresh', 'Renew token', 'Renewing…', <RefreshCw className="size-4" />, refreshToken)}</Tip>
+              )}
+              <Link to={`/profile-hub?profile=${item.id}`} className={button.secondary}>
+                <IdCard className="size-4" />
+                Open in Profile Hub
+              </Link>
+            </div>
+            {/* the token button is here only when the token's state asks for it; otherwise it waits under More */}
+            {need !== 'none' && addToken}
+          </div>
+        )}
+
         {facts(data, item).length > 0 && (
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
             {facts(data, item).map((fact) => (
@@ -496,94 +560,6 @@ function Details({ item, data, onClose, onSelect, onChanged, facebook, connect, 
               </div>
             ))}
           </dl>
-        )}
-
-        {item.kind === 'profile' && token && (
-          <>
-            <div className="flex flex-wrap gap-2">
-              <Tip label="Reads this profile’s Business Managers, ad accounts, pixels and pages from Facebook again. Links Facebook no longer lists are removed; no record is deleted.">
-                {action('sync', 'Sync from Facebook', 'Syncing…', <RefreshCw className={`size-4 ${busy === 'sync' ? 'animate-spin' : ''}`} />, sync, !hasToken)}
-              </Tip>
-              <Link to={`/profile-hub?profile=${item.id}`} className={button.secondary}>
-                <IdCard className="size-4" />
-                Open in Profile Hub
-              </Link>
-            </div>
-            {!hasToken && <p className="text-xs text-neutral-500">No Facebook login is stored, so there is nothing to sync with. Add it under Token tools.</p>}
-
-            <Fold title="Token tools" hint={hasToken ? undefined : 'no login stored'}>
-              <p className="text-sm text-neutral-700">{token.detail}</p>
-              <div className="flex flex-wrap gap-2">
-                <Tip label="Asks Facebook who the token belongs to. Changes nothing.">
-                  {action('check', 'Check', 'Checking…', <ShieldCheck className="size-4" />, checkToken, !hasToken)}
-                </Tip>
-                <Tip label="Asks Facebook if the token is valid and when it expires, and saves the answer.">
-                  {action('validate', 'Validate', 'Validating…', <KeyRound className="size-4" />, validateToken, !hasToken)}
-                </Tip>
-                <Tip label="Trades the stored token for a new long-lived one.">
-                  {action('refresh', 'Refresh', 'Refreshing…', <RefreshCw className="size-4" />, refreshToken, !hasToken)}
-                </Tip>
-              </div>
-              <div className="rounded-md border border-amber-200 bg-amber-50 p-2.5">
-                <p className="text-xs font-medium text-amber-900">
-                  Only inside this profile’s own AdsPower browser. From any other browser the login of whoever is signed in to Facebook there gets stored instead.
-                </p>
-                {confirmingLogin ? (
-                  <div role="alertdialog" aria-label="AdsPower check" className="mt-2 rounded-md border border-amber-400 bg-white p-2.5 text-sm">
-                    <p>
-                      You are adding a Facebook login for <strong className="font-semibold">{item.name}</strong>. Is this page open in <strong className="font-semibold">{item.name}’s</strong>{' '}
-                      AdsPower browser, with Facebook signed in as {item.name}?
-                    </p>
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      <button type="button" autoFocus onClick={() => setConfirmingLogin(false)} className={button.secondary}>
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        disabled={Boolean(busy)}
-                        onClick={() => {
-                          setConfirmingLogin(false)
-                          void connectLogin()
-                        }}
-                        className={button.primary}
-                      >
-                        Yes, continue as {item.name}
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="mt-2">
-                    <Tip label={facebook.problem ?? 'Asks first: only from inside this profile’s AdsPower browser'}>
-                      {action('connect', 'Add Profile Token', 'Waiting for Facebook…', <LogIn className="size-4" />, () => setConfirmingLogin(true), !facebook.ready)}
-                    </Tip>
-                  </div>
-                )}
-              </div>
-            </Fold>
-
-            <Fold title="Master Profile" hint={isMaster ? 'this profile' : undefined}>
-              {isMaster ? (
-                <p className="text-sm text-neutral-700">This is the Master Profile. Scheduled actions, rules and anything not tied to a profile use its token.</p>
-              ) : confirmingMaster ? (
-                <div className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
-                  <p>Scheduled actions and rules will run with this profile’s token from now on. Campaigns it cannot manage will fail.</p>
-                  <div className="mt-2 flex gap-2">
-                    <button onClick={setMaster} disabled={Boolean(busy)} className={button.primary}>
-                      {busy === 'master' ? 'Saving…' : 'Make it the Master Profile'}
-                    </button>
-                    <button onClick={() => setConfirmingMaster(false)} className={button.secondary}>
-                      Cancel
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  {action('master', 'Set as Master Profile', 'Saving…', <Star className="size-4" />, () => setConfirmingMaster(true))}
-                  {!hasToken && <p className="text-xs text-neutral-500">This profile has no token, so scheduled work would fail until one is connected.</p>}
-                </>
-              )}
-            </Fold>
-          </>
         )}
 
         {item.kind === 'bm' && (
@@ -658,16 +634,59 @@ function Details({ item, data, onClose, onSelect, onChanged, facebook, connect, 
         {RELATED[item.kind].map((kind) => (
           <Related key={kind} data={data} item={item} kind={kind} onSelect={onSelect} />
         ))}
+
+        {/* everything that is rarely needed, out of the way of a hurried press */}
+        <Fold title="More">
+          {item.kind === 'profile' && token && !isDeadProfile(item) && (
+            <div className="space-y-2">
+              <h4 className="text-xs font-semibold tracking-wide text-neutral-500 uppercase">Token</h4>
+              <div className="flex flex-wrap gap-2">
+                <Tip label="Asks Facebook if the token is still good, until when, and whose it is. Saves the answer.">
+                  {action('test', 'Test token', 'Testing…', <ShieldCheck className="size-4" />, testToken, !hasToken)}
+                </Tip>
+                {need !== 'renew' && (
+                  <Tip label="Trades the stored token for a new long-lived one. This also happens by itself every 10 days.">
+                    {action('refresh', 'Renew now', 'Renewing…', <RefreshCw className="size-4" />, refreshToken, !hasToken)}
+                  </Tip>
+                )}
+              </div>
+              {need === 'none' && addToken}
+            </div>
+          )}
+          {item.kind === 'profile' && (
+            <div className="space-y-2">
+              <h4 className="text-xs font-semibold tracking-wide text-neutral-500 uppercase">Master Profile</h4>
+              {isMaster ? (
+                <p className="text-sm text-neutral-700">This is the Master Profile. Scheduled actions, rules and anything not tied to a profile use its token.</p>
+              ) : confirmingMaster ? (
+                <div className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                  <p>Scheduled actions and rules will run with this profile’s token from now on. Campaigns it cannot manage will fail.</p>
+                  <div className="mt-2 flex gap-2">
+                    <button onClick={setMaster} disabled={Boolean(busy)} className={button.primary}>
+                      {busy === 'master' ? 'Saving…' : 'Make it the Master Profile'}
+                    </button>
+                    <button onClick={() => setConfirmingMaster(false)} className={button.secondary}>
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {action('master', 'Set as Master Profile', 'Saving…', <Star className="size-4" />, () => setConfirmingMaster(true))}
+                  {!hasToken && <p className="text-xs text-neutral-500">This profile has no token, so scheduled work would fail until one is connected.</p>}
+                </>
+              )}
+            </div>
+          )}
+          <div className="space-y-1.5">
+            <h4 className="text-xs font-semibold tracking-wide text-neutral-500 uppercase">{item.hidden ? 'Hidden' : 'Hide'}</h4>
+            {action('hide', item.hidden ? 'Show again' : 'Hide from Infrastructure', 'Saving…', item.hidden ? <Eye className="size-4" /> : <EyeOff className="size-4" />, toggleHidden)}
+            <p className="text-xs text-neutral-500">{item.hidden ? 'It is hidden from Infrastructure for everyone.' : 'Takes it off Infrastructure for everyone. Nothing is deleted, and it can be shown again.'}</p>
+          </div>
+        </Fold>
       </div>
 
-      <footer className="flex items-center justify-between gap-2 border-t border-neutral-200 px-5 py-3">
-        {action(
-          'hide',
-          item.hidden ? 'Show again' : 'Hide from Infrastructure',
-          'Saving…',
-          item.hidden ? <Eye className="size-4" /> : <EyeOff className="size-4" />,
-          toggleHidden,
-        )}
+      <footer className="flex items-center justify-end gap-2 border-t border-neutral-200 px-5 py-3">
         <button onClick={onClose} className={button.secondary}>
           Close
         </button>

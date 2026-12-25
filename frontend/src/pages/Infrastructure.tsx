@@ -1,6 +1,7 @@
 import { KeyRound, LogIn, RefreshCcw, RefreshCw, Search, TriangleAlert, X } from 'lucide-react'
 import { Label, Switch, ToggleGroup } from 'radix-ui'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router'
 import { useAuth } from '../auth'
 import { DetailsPanel } from '../components/infrastructure/DetailsPanel'
 import { ItemActionsProvider, type ItemActions } from '../components/infrastructure/ItemMenu'
@@ -8,7 +9,7 @@ import { useFacebookLogin, type ConnectResult, type SystemUserConnectResult } fr
 import { Map as InfrastructureMap } from '../components/infrastructure/Map'
 import { ProfileRoles } from '../components/infrastructure/MasterProfile'
 import { sectionOf } from '../components/fb-setup/model'
-import { buildTree, isDeadProfile, isLive, itemKey, needsCheck, KINDS, relatedKeys, useInfrastructure, type Item, type Kind } from '../components/infrastructure/model'
+import { attentionOf, buildTree, isDeadProfile, isLive, itemKey, needsCheck, KINDS, relatedKeys, useInfrastructure, type Item, type Kind } from '../components/infrastructure/model'
 import { Tree } from '../components/infrastructure/Tree'
 import { button, Tip } from '../components/ui'
 import { MergeDialog } from '../components/profile-hub/MergeDialog'
@@ -97,7 +98,16 @@ function AdminInfrastructure() {
   const syncingAll = syncAll?.current !== undefined
 
   const focused = focusKey ? data?.byKey.get(focusKey) : undefined
-  const focus = useMemo(() => (data && focused ? relatedKeys(data, focused.key) : undefined), [data, focused])
+  // What is waiting for someone (the strip at the top). Pressing one of its counts shows just those records and
+  // what they are connected to; a card clicked after that takes over, as always.
+  const attention = useMemo(() => (data ? attentionOf(data) : []), [data])
+  const [attentionKey, setAttentionKey] = useState<string>()
+  const chosen = attention.find((entry) => entry.key === attentionKey)
+  const focus = useMemo(() => {
+    if (!data) return undefined
+    if (focused) return relatedKeys(data, focused.key)
+    return chosen ? new Set(chosen.items.flatMap((item) => [...relatedKeys(data, item.key)])) : undefined
+  }, [data, focused, chosen])
   const tree = useMemo(() => data && buildTree(data, search, showAll, focus), [data, search, showAll, focus])
   // Clicking the focused record again shows everything again. While the sidebar is
   // open, it follows the click and shows the record clicked.
@@ -158,6 +168,11 @@ function AdminInfrastructure() {
     return data ? data.adAccounts.filter((item) => sectionOf(item, now) === 'live').length : 0
   }, [data])
   const checking = data ? data.profiles.filter((item) => !item.hidden && needsCheck(item)).length : 0
+  // ad accounts the Ad Accounts page files under Needs help (a failed payment, a review, never read)
+  const helping = useMemo(() => {
+    const now = Date.now()
+    return data ? data.adAccounts.filter((item) => sectionOf(item, now) === 'help').length : 0
+  }, [data])
 
   // The login popup, then the server swaps the short-lived token for a stored
   // long-lived one. Facebook decides who logged in, so the server picks the profile.
@@ -434,7 +449,41 @@ function AdminInfrastructure() {
 
       {data && <ProfileRoles data={data} onChanged={reload} onSelect={actions.openDetails} />}
 
-      <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-2">
+      {/* first thing on the page after the roles: what is waiting for someone, or that nothing is */}
+      {data && (
+        <div aria-label="Needs attention" className="mt-4 flex flex-wrap items-center gap-2 text-sm">
+          {attention.length + helping === 0 ? (
+            <span className="font-medium text-emerald-700">Nothing here needs attention.</span>
+          ) : (
+            <>
+              <span className="font-semibold text-neutral-800">Needs attention</span>
+              {attention.map((entry) => (
+                <button
+                  key={entry.key}
+                  type="button"
+                  onClick={() => {
+                    setFocusKey(undefined)
+                    setAttentionKey(attentionKey === entry.key ? undefined : entry.key)
+                  }}
+                  aria-pressed={attentionKey === entry.key}
+                  className={`rounded-full border-[1.5px] px-3 py-1 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
+                    entry.tone === 'red' ? 'border-red-300 text-red-700 hover:bg-red-50' : 'border-amber-300 text-amber-800 hover:bg-amber-50'
+                  } ${attentionKey === entry.key ? (entry.tone === 'red' ? 'bg-red-50' : 'bg-amber-50') : 'bg-white'}`}
+                >
+                  {entry.label}
+                </button>
+              ))}
+              {helping > 0 && (
+                <Link to="/ad-accounts?tab=help" className="rounded-full border-[1.5px] border-red-300 bg-white px-3 py-1 font-medium text-red-700 hover:bg-red-50">
+                  {helping} ad account{helping === 1 ? ' needs' : 's need'} help
+                </Link>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
         <div className="relative min-w-56 flex-1 sm:max-w-sm">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-neutral-400" />
           <input
@@ -515,6 +564,18 @@ function AdminInfrastructure() {
             className={`${button.secondary} ml-auto`}
           >
             Undo
+          </button>
+        </div>
+      )}
+
+      {!focused && chosen && (
+        <div role="status" className="mt-4 flex flex-wrap items-center gap-2 rounded-md bg-blue-50 px-3 py-2 text-sm text-blue-900">
+          <span>
+            Showing only: <strong className="font-semibold">{chosen.label}</strong>, and what {chosen.items.length === 1 ? 'it is' : 'they are'} connected to.
+          </span>
+          <button onClick={() => setAttentionKey(undefined)} className={`${button.secondary} ml-auto`}>
+            <X className="size-4" />
+            Show everything
           </button>
         </div>
       )}

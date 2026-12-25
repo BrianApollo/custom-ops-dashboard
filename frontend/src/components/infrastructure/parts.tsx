@@ -15,10 +15,11 @@ export function Badge({ tone, children }: { tone: Tone; children: ReactNode }) {
   return <span className={`inline-flex rounded-md px-2 py-0.5 text-xs font-medium whitespace-nowrap ring-1 ring-inset ${TONES[tone]}`}>{children}</span>
 }
 
-export function ItemBadges({ data, item }: { data: Data; item: Item }) {
+// `quiet` (cards and rows): only what is out of the ordinary; see badgesFor
+export function ItemBadges({ data, item, quiet = false }: { data: Data; item: Item; quiet?: boolean }) {
   return (
     <>
-      {badgesFor(data, item).map((badge) => (
+      {badgesFor(data, item, quiet).map((badge) => (
         <Badge key={badge.label} tone={badge.tone}>
           {badge.label}
         </Badge>
@@ -58,7 +59,7 @@ export function ItemButton({ data, item, selected, onSelect, clickLabel = 'open 
           </span>
         </span>
         <span className="flex max-w-[55%] shrink-0 flex-wrap justify-end gap-1">
-          <ItemBadges data={data} item={item} />
+          <ItemBadges data={data} item={item} quiet />
         </span>
       </button>
     </ItemMenu>

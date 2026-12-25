@@ -16,6 +16,8 @@ export interface ItemActions {
 
 const ActionsContext = createContext<ItemActions | undefined>(undefined)
 export const ItemActionsProvider = ActionsContext.Provider
+// the page's actions on a record, for parts that are not the menu (a card's details button)
+export const useItemActions = () => useContext(ActionsContext)
 
 const itemClass =
   'flex cursor-default items-center gap-2 rounded px-2 py-1.5 text-sm outline-none select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-40 data-[highlighted]:bg-neutral-100'

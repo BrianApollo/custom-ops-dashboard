@@ -29,7 +29,11 @@ export function AdAccounts() {
   const setups = useRecords('fb_setups', { fields: 'Name,Slots' })
   // our own record of the card staff put on each account (picked on the Cards page)
   const cards = useRecords('cards', { fields: 'Name,Last 4' })
-  const [tab, setTab] = useState<Section>(() => SECTIONS.find((section) => section.key === localStorage.getItem(TAB_KEY))?.key ?? 'live')
+  // `?tab=help` (the link from Infrastructure's attention strip) opens on that tab; otherwise the one last used
+  const [tab, setTab] = useState<Section>(() => {
+    const asked = new URLSearchParams(window.location.search).get('tab')
+    return SECTIONS.find((section) => section.key === asked)?.key ?? SECTIONS.find((section) => section.key === localStorage.getItem(TAB_KEY))?.key ?? 'live'
+  })
   const [query, setQuery] = useState('')
   const [notice, setNotice] = useState<{ tone: 'good' | 'bad'; text: string }>()
   const [syncing, setSyncing] = useState<{ done: number; total: number; name: string }>()

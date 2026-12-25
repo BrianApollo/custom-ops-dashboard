@@ -443,21 +443,68 @@ export const STATUS_CHOICES: Partial<Record<Kind, { field: string; values: strin
   bm: { field: 'Manual Status', values: ['Alive', 'Dead'] },
 }
 
-export function badgesFor(data: Data, item: Item) {
+// The state a record is in when nothing is wrong with it. It is not worth a pill on a card or a row: on a page of
+// 35 working profiles, 35 green "Active" pills say nothing, and the one that says "Check" is lost among them
+// (Jay, 2026-12-26: show what needs to be shown).
+const NORMAL: Record<Kind, string[]> = { profile: ['active'], bm: ['alive', ''], adAccount: ['active'], page: ['published'], pixel: ['available'] }
+export const isNormal = (item: Item) => NORMAL[item.kind].includes(item.status.toLowerCase())
+
+// What a profile's stored token calls for, so the one button that is needed is the one that is shown:
+// nothing (it works and has weeks left), add one (none stored), add it again (Facebook refuses it or it has run
+// out), or renew it (it works but ends within two weeks).
+export type TokenNeed = 'none' | 'add' | 'reconnect' | 'renew'
+export function tokenNeed(item: Item): TokenNeed {
+  if (item.kind !== 'profile' || isDeadProfile(item)) return 'none'
+  if (!item.record.fields.hasToken) return 'add'
+  const end = text(item.record, 'Permanent Token End Date').slice(0, 10)
+  const days = end ? daysUntil(end) : undefined
+  if (needsCheck(item) || item.record.fields['Token Valid'] !== true || (days !== undefined && days < 0)) return 'reconnect'
+  return days !== undefined && days <= 14 ? 'renew' : 'none'
+}
+
+// `quiet`: for cards and rows, where only what is out of the ordinary gets a pill. The details sidebar of the
+// record itself shows them all.
+export function badgesFor(data: Data, item: Item, quiet = false) {
   const badges: { label: string; tone: Tone }[] = []
   for (const role of rolesOf(data, item)) badges.push({ label: role, tone: 'blue' })
-  if (item.status) badges.push({ label: item.status, tone: statusTone(item.status) })
+  if (item.status && !(quiet && isNormal(item))) badges.push({ label: item.status, tone: statusTone(item.status) })
   const mark = verificationMark(item)
-  if (mark) badges.push({ label: mark.title, tone: 'neutral' })
+  if (mark && !(quiet && mark.label !== 'V')) badges.push({ label: mark.title, tone: 'neutral' })
   if (item.kind === 'profile') {
     const token = tokenState(item.record)
-    badges.push({ label: token.label, tone: token.tone })
+    if (!quiet) badges.push({ label: token.label, tone: token.tone })
+    else if (!isDeadProfile(item) && tokenNeed(item) !== 'none') badges.push({ label: token.label, tone: token.tone === 'neutral' ? 'amber' : token.tone })
   }
   if (item.kind === 'bm') {
-    badges.push(item.record.fields.hasToken ? { label: 'System user token', tone: 'green' } : { label: 'No system user token', tone: 'amber' })
+    if (!item.record.fields.hasToken) badges.push({ label: 'No system user token', tone: 'amber' })
+    else if (!quiet) badges.push({ label: 'System user token', tone: 'green' })
   }
   if (item.hidden) badges.push({ label: 'Hidden', tone: 'neutral' })
   return badges
+}
+
+// What on this page is waiting for someone, as short counts for the strip at the top: each with the records it is
+// about, so a press shows just those and what they are connected to.
+export interface Attention {
+  key: string
+  label: string
+  tone: Tone
+  items: Item[]
+}
+export function attentionOf(data: Data): Attention[] {
+  const inUse = (item: Item) => !item.hidden && !isDeadProfile(item)
+  const profiles = data.profiles.filter(inUse)
+  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+  const list: Attention[] = []
+  const add = (key: string, tone: Tone, items: Item[], one: string, many: string) => items.length && list.push({ key, tone, items, label: count(items.length, one, many) })
+  add('check', 'red', profiles.filter(needsCheck), 'profile needs checking', 'profiles need checking')
+  add('no-token', 'amber', profiles.filter((item) => !needsCheck(item) && tokenNeed(item) === 'add'), 'profile has no token', 'profiles have no token')
+  add('refused', 'red', profiles.filter((item) => !needsCheck(item) && tokenNeed(item) === 'reconnect'), 'profile token is refused', 'profile tokens are refused')
+  add('ending', 'amber', profiles.filter((item) => tokenNeed(item) === 'renew'), 'token ends within 14 days', 'tokens end within 14 days')
+  // a business that one of the profiles in use belongs to, has no system user token, and staff have not marked dead
+  const active = new Set(profiles.flatMap((profile) => linked(data, profile, 'bm').map((bm) => bm.key)))
+  add('bm-token', 'amber', data.bms.filter((bm) => !bm.hidden && active.has(bm.key) && !bm.record.fields.hasToken && bm.status.toLowerCase() !== 'dead'), 'Business Manager has no token', 'Business Managers have no token')
+  return list
 }
 
 // a stored time for reading; a bare date is shown as it is
