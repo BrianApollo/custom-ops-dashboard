@@ -153,6 +153,10 @@ export const adAccounts = sqliteTable(
     // we are running on it now (set by hand), and the card Facebook shows on it (from the sync)
     inUse: checkbox('in_use'),
     card: text('card'),
+    // the campaigns Facebook lists on it (JSON, from the sync) and when that list was last read; what is running
+    // there decides where the Ad Accounts page files the account (live campaigns, page likes, preparing)
+    campaigns: text('campaigns'),
+    campaignsSynced: text('campaigns_synced'),
     // OUR record of the card staff put on it (chosen on the Cards page); `card` above is what Facebook says
     ourCardId: parent('our_card_id', () => cards),
     // the id of the request that last changed `our_card_id` (src/routes/cards.ts): lets that request's other

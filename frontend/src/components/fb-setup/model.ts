@@ -109,6 +109,49 @@ export function roleIn(profile: Item, bm: Item): 'admin' | 'employee' | 'unknown
 // A dead asset asks for nothing and nothing is asked to connect to it; the page offers a backup instead.
 export const isDown = (item: Item) => item.kind in ROWS && statusTone(item.status) === 'red'
 
+// ---- Where an ad account is filed on the Ad Accounts page (Jay, 2026-12-25). One place per account:
+// dead, or else alive in one of three states: preparing -> page likes or a live campaign (-> dead).
+// Worked out from what the sync stores: the account's status and the campaigns Facebook lists on it.
+export interface Campaign {
+  id: string
+  name: string
+  objective: string
+  status: string
+  // per day, in the account's currency
+  budget: number | null
+  started: string | null
+  // set only when every running ad set has an end date
+  ends: string | null
+  ads: { total: number; approved: number; rejected: number; review: number } | null
+}
+export type Section = 'live' | 'pagelikes' | 'preparing' | 'dead'
+export const SECTIONS: { key: Section; label: string }[] = [
+  { key: 'live', label: 'Live campaigns' },
+  { key: 'pagelikes', label: 'Page likes' },
+  { key: 'preparing', label: 'Preparing' },
+  { key: 'dead', label: 'Dead' },
+]
+// newest first; an account the sync has not read campaigns for yet has none
+export function campaignsOf(account: Item): Campaign[] {
+  try {
+    const list = JSON.parse(String(account.record.fields['FB Campaigns'] ?? '[]')) as Campaign[]
+    return Array.isArray(list) ? [...list].sort((a, b) => String(b.started ?? '').localeCompare(String(a.started ?? ''))) : []
+  } catch {
+    return []
+  }
+}
+// a real campaign sells; anything else we run (engagement, traffic) is a page-like warm-up
+export const isSales = (campaign: Campaign) => campaign.objective === 'OUTCOME_SALES' || campaign.objective === 'CONVERSIONS'
+// switched on, and not past the end its ad sets were given (a warm-up ends itself after a day)
+export const isRunning = (campaign: Campaign, now: number) => campaign.status === 'ACTIVE' && (!campaign.ends || Date.parse(campaign.ends) > now)
+export function sectionOf(account: Item, now: number): Section {
+  if (isDown(account)) return 'dead'
+  const running = campaignsOf(account).filter((campaign) => isRunning(campaign, now))
+  // a live campaign wins: an account selling while its warm-up still runs is a live one
+  if (running.some(isSales)) return 'live'
+  return running.length ? 'pagelikes' : 'preparing'
+}
+
 // How far along an ad account is, from what it has spent in its life (dollars, as the sync stores it).
 // Jay, 2026-12-24: nothing = no page-like campaign ran; up to $2 = page likes running, first bill not paid;
 // up to $20 = page likes, first bill probably paid; more = in real use.

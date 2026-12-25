@@ -200,6 +200,10 @@ export const TABLES: TableMapping[] = [
       // Card = the card Facebook shows on the account, written by the sync when a login may see it.
       'In Use': { kind: 'column', column: 'in_use', type: 'checkbox', d1Only: true },
       Card: d1Only('card'),
+      // D1 only, written by the Facebook sync: the campaigns on the account as a JSON list
+      // (`id, name, objective, status, budget, started, ends, ads`) and when that list was last read
+      'FB Campaigns': d1Only('campaigns'),
+      'Campaigns Checked': d1Only('campaigns_synced'),
       // D1 only: OUR record of the card staff put on the account, chosen on the Cards page (`Card` is Facebook's word)
       'Our Card': { kind: 'fk', column: 'our_card_id', target: 'cards', d1Only: true },
     },

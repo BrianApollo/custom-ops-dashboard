@@ -65,6 +65,57 @@ async function accountPixels(client: FacebookClient, fbAccount: string, listedBy
   }
 }
 
+// The campaigns on an ad account, with their ad sets (budget, end) and their ads (review state), read the same way
+// as its pixels. Stored on the account, so only a whole list will do.
+const CAMPAIGN_FIELDS =
+  'id,name,objective,effective_status,daily_budget,start_time,created_time,adsets.limit(50){effective_status,daily_budget,end_time},ads.limit(200){effective_status}'
+async function accountCampaigns(client: FacebookClient, fbAccount: string, listedBy: string | undefined) {
+  const read = (c: FacebookClient) => c.list(`act_${fbAccount}/campaigns`, { fields: CAMPAIGN_FIELDS, limit: 50 }, { whole: true })
+  try {
+    return await read(client)
+  } catch (error) {
+    const fallback = listedBy ? await systemUserClient(listedBy) : undefined
+    if (!fallback) throw error
+    return await read(fallback)
+  }
+}
+
+// What the dashboard keeps of one campaign. `budget` is per day in the account's currency (the campaign's own, or
+// its running ad sets' together); `ends` is set only when every running ad set has an end, and is the latest one;
+// `ads` is null when Facebook did not give them all.
+export interface CampaignNote {
+  id: string
+  name: string
+  objective: string
+  status: string
+  budget: number | null
+  started: string | null
+  ends: string | null
+  ads: { total: number; approved: number; rejected: number; review: number } | null
+}
+export function campaignNote(c: FbObject): CampaignNote {
+  const sets = ((c.adsets?.data as FbObject[] | undefined) ?? []).filter((set) => set.effective_status === 'ACTIVE')
+  const setsWhole = !c.adsets?.paging?.next
+  const cents = c.daily_budget ? Number(c.daily_budget) : setsWhole ? sets.reduce((sum, set) => sum + (Number(set.daily_budget) || 0), 0) : 0
+  const ends = sets.map((set) => isoTime(set.end_time))
+  const ads = (c.ads?.data as FbObject[] | undefined) ?? []
+  const count = (...states: string[]) => ads.filter((ad) => states.includes(ad.effective_status)).length
+  return {
+    id: String(c.id),
+    name: String(c.name ?? ''),
+    objective: String(c.objective ?? ''),
+    status: String(c.effective_status ?? ''),
+    budget: cents > 0 ? cents / 100 : null,
+    started: isoTime(c.start_time) ?? isoTime(c.created_time),
+    ends: setsWhole && sets.length && ends.every((end) => end !== null) ? (ends as string[]).sort().at(-1)! : null,
+    ads: c.ads?.paging?.next
+      ? null
+      : { total: ads.length, approved: count('ACTIVE', 'PREAPPROVED'), rejected: count('DISAPPROVED'), review: count('PENDING_REVIEW', 'IN_PROCESS') },
+  }
+}
+// Facebook's account_status for an account that is gone for good: nothing runs there, so its campaigns are not read
+const GONE = new Set([2, 101])
+
 async function systemUserClient(bmId: string) {
   const [row] = await rows(
     sql(`SELECT system_user_token AS token FROM business_managers WHERE bm_id = ? AND system_user_token != '' LIMIT 1`, bmId),
@@ -214,6 +265,19 @@ async function syncWithToken(profileId: string, actorId: string | null) {
         }
       }),
     )
+    // The campaigns on every account that is not gone. `campaigns` is undefined for an account whose list could
+    // not be read (or was not whole): it keeps what was stored, with the time it was stored.
+    const campaignReads = await Promise.all(
+      [...allAccounts]
+        .filter(([, account]) => !GONE.has(Number(account.account_status)))
+        .map(async ([fb]) => {
+          try {
+            return { fb, campaigns: (await accountCampaigns(client, fb, listedBy.get(fb))).map(campaignNote) }
+          } catch {
+            return { fb, campaigns: undefined }
+          }
+        }),
+    )
     const allPixels = new Map<string, FbObject>()
     for (const { pixels } of pixelReads) for (const pixel of pixels ?? []) if (!allPixels.has(pixel.id)) allPixels.set(pixel.id, pixel)
 
@@ -313,6 +377,18 @@ async function syncWithToken(profileId: string, actorId: string | null) {
       for (const { business, owned, shared } of bmLists) {
         log.push({ message: `${business.name}: ${owned.length} owned, ${shared.length} shared by partners`, level: 'info' })
       }
+    })
+
+    await step('Campaigns', async () => {
+      const read = campaignReads.filter((r) => r.campaigns !== undefined)
+      const statements = read.map(({ fb, campaigns }) =>
+        sql('UPDATE ad_accounts SET campaigns = ?, campaigns_synced = ? WHERE id = ?', JSON.stringify(campaigns), now, accountIds.idOf(fb)),
+      )
+      if (statements.length) await batch(statements)
+      const unread = campaignReads.length - read.length
+      const running = read.reduce((sum, r) => sum + r.campaigns!.filter((c) => c.status === 'ACTIVE').length, 0)
+      log.push({ message: `Read the campaigns of ${read.length} ad account(s): ${running} switched on`, level: 'success' })
+      if (unread) log.push({ message: `The campaigns of ${unread} ad account(s) could not be read; what was stored was kept`, level: 'info' })
     })
 
     await step('Pixels', async () => {

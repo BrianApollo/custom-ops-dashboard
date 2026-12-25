@@ -89,7 +89,8 @@ const READ_ONLY: Record<string, string[]> = {
   campaigns: ['Launched At'],
   // our record of the card on an ad account is written only by the Cards routes (src/routes/cards.ts), which
   // delete the card's details in the same step
-  ad_accounts: ['Our Card'],
+  // ...and what runs on an ad account is written only by the Facebook sync
+  ad_accounts: ['Our Card', 'FB Campaigns', 'Campaigns Checked'],
   // a card's details are written once, from the bank (Work\\Accotta\\ops\\bluebanc-cards), and only ever deleted
   // here (src/routes/cards.ts): nothing may put them back on a connected card
   cards: ['Card Number', 'Expiry', 'CVV', 'Postcode', 'Last 4', 'Status'],

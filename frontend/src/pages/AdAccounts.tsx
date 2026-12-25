@@ -1,29 +1,38 @@
-import { Search } from 'lucide-react'
+import { RefreshCcw, Search } from 'lucide-react'
 import { ToggleGroup } from 'radix-ui'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useAuth } from '../auth'
-import { isDown, parseSlots, reaches, SLOT_KEYS, stageOf } from '../components/fb-setup/model'
-import { Count, From, OnOff, Spend, TD, TH, YesNo } from '../components/fb-setup/parts'
+import { campaignsOf, isDown, isRunning, isSales, parseSlots, reaches, sectionOf, SECTIONS, SLOT_KEYS, stageOf, type Campaign, type Section } from '../components/fb-setup/model'
+import { Count, From, Spend, TD, TH, YesNo } from '../components/fb-setup/parts'
 import { RoleMark } from '../components/infrastructure/RoleMark'
-import { itemKey, useInfrastructure, type Item } from '../components/infrastructure/model'
+import { isDeadProfile, itemKey, useInfrastructure, type Item } from '../components/infrastructure/model'
+import { button } from '../components/ui'
 import { useRecords } from '../data'
 import { api, ApiError, text } from '../lib/api'
 import { lastFour } from './Cards'
 
-// Every ad account in one list (Jay, 2026-12-24): is it one we are running on, how far along is it, what card
-// is on it, and can RedTrack see it. Same records as Infrastructure (useInfrastructure); the only thing written
-// here is the Active switch (field `In Use`), through the ordinary data API.
+const TAB_KEY = 'ad-accounts-tab'
+
+// 25 Dec 04:49
+const short = (value: string | null | undefined) => {
+  const time = value ? Date.parse(value) : NaN
+  return Number.isNaN(time) ? '' : new Date(time).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false })
+}
+
+// Every ad account, filed in one of four places (Jay, 2026-12-25): running a live campaign, running page likes,
+// preparing (alive, nothing running) or dead. Nothing is set by hand: the account's status and its campaigns come
+// from the Facebook sync (`sectionOf` in fb-setup/model.ts), so pressing Sync is what moves an account.
+// Same records as Infrastructure (useInfrastructure); this page writes nothing itself.
 export function AdAccounts() {
   const { expire } = useAuth()
   const { data, error, reload } = useInfrastructure()
   const setups = useRecords('fb_setups', { fields: 'Name,Slots' })
   // our own record of the card staff put on each account (picked on the Cards page)
   const cards = useRecords('cards', { fields: 'Name,Last 4' })
-  const [show, setShow] = useState<'active' | 'all'>('active')
+  const [tab, setTab] = useState<Section>(() => SECTIONS.find((section) => section.key === localStorage.getItem(TAB_KEY))?.key ?? 'live')
   const [query, setQuery] = useState('')
-  const [notice, setNotice] = useState('')
-  // switches flipped but not confirmed by a reload yet, so the row answers at once
-  const [pending, setPending] = useState<Record<string, boolean>>({})
+  const [notice, setNotice] = useState<{ tone: 'good' | 'bad'; text: string }>()
+  const [syncing, setSyncing] = useState<{ done: number; total: number; name: string }>()
 
   // which setup each ad account sits in
   const setupOf = useMemo(() => {
@@ -35,6 +44,23 @@ export function AdAccounts() {
     return names
   }, [setups.records])
 
+  // each account's place, worked out once per load ("running" depends on the time: a warm-up ends itself)
+  const filed = useMemo(() => {
+    const now = Date.now()
+    const out: Record<Section, { account: Item; campaigns: Campaign[]; running: Campaign[] }[]> = { live: [], pagelikes: [], preparing: [], dead: [] }
+    for (const account of data?.adAccounts ?? []) {
+      if (account.hidden) continue
+      const campaigns = campaignsOf(account)
+      out[sectionOf(account, now)].push({ account, campaigns, running: campaigns.filter((campaign) => isRunning(campaign, now)) })
+    }
+    const budget = (row: { running: Campaign[] }) => row.running.filter(isSales).reduce((sum, campaign) => sum + (campaign.budget ?? 0), 0)
+    out.live.sort((a, b) => budget(b) - budget(a) || a.account.name.localeCompare(b.account.name))
+    out.pagelikes.sort((a, b) => String(b.running[0]?.started ?? '').localeCompare(String(a.running[0]?.started ?? '')))
+    out.preparing.sort((a, b) => b.campaigns.length - a.campaigns.length || stageOf(b.account).step - stageOf(a.account).step || a.account.name.localeCompare(b.account.name))
+    out.dead.sort((a, b) => a.account.name.localeCompare(b.account.name))
+    return out
+  }, [data])
+
   if (error) {
     return (
       <div role="alert" className="rounded-lg border border-dashed border-red-300 px-4 py-10 text-center text-sm text-red-700">
@@ -45,56 +71,314 @@ export function AdAccounts() {
   if (!data) return <p className="px-4 py-10 text-center text-sm text-neutral-500">Loading…</p>
 
   const redtrack = data.profiles.find((profile) => profile.id === data.tools.RedTrack?.profileId)
-  const isActive = (account: Item) => pending[account.id] ?? account.record.fields['In Use'] === true
   const seen = (account: Item) => (redtrack ? reaches(redtrack, account) : undefined)
   const card = (account: Item) => text(account.record, 'Card')
   const ourCard = (account: Item) => (cards.records ?? []).find((record) => record.id === ((account.record.fields['Our Card'] as string[] | undefined) ?? [])[0])
-  const all = data.adAccounts.filter((account) => !account.hidden)
-  const active = all.filter(isActive)
-  const words = query.trim().toLowerCase()
-  const rows = (show === 'active' ? active : all)
-    .filter((account) => !words || account.haystack.includes(words))
-    .sort((a, b) => Number(isActive(b)) - Number(isActive(a)) || Number(isDown(a)) - Number(isDown(b)) || stageOf(b).step - stageOf(a).step || a.name.localeCompare(b.name))
+  const checked = (account: Item) => short(text(account.record, 'Campaigns Checked'))
+  const money = (account: Item, amount: number | null) =>
+    amount === null ? '' : new Intl.NumberFormat('en-US', { style: 'currency', currency: text(account.record, 'Currency') || 'USD', maximumFractionDigits: 0 }).format(amount)
+  const bmsOf = (account: Item) =>
+    [...new Set([...((account.record.fields['Linked BM'] as string[] | undefined) ?? []), ...((account.record.fields['Owner BM'] as string[] | undefined) ?? [])])]
+      .flatMap((id) => data.byKey.get(itemKey('bm', id)) ?? [])
+      .map((bm) => bm.name)
 
-  async function flip(account: Item, on: boolean) {
-    setPending((now) => ({ ...now, [account.id]: on }))
-    setNotice('')
-    try {
-      await api(`/data/ad_accounts/${account.id}`, { method: 'PATCH', body: { fields: { 'In Use': on } } })
-      reload()
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) expire()
-      else setNotice((err as Error).message)
-      setPending((now) => ({ ...now, [account.id]: !on }))
+  const words = query.trim().toLowerCase()
+  const rows = filed[tab].filter(({ account, campaigns }) => !words || account.haystack.includes(words) || campaigns.some((campaign) => campaign.name.toLowerCase().includes(words)))
+  const unseen = filed.live.filter(({ account }) => seen(account) === false).length
+  const noCard = filed.live.filter(({ account }) => !card(account)).length
+  const dayTotal = filed.live.reduce((sum, row) => sum + row.running.filter(isSales).reduce((s, campaign) => s + (campaign.budget ?? 0), 0), 0)
+
+  // The existing per-profile sync, one profile after another (as "Sync all" on Infrastructure does): it re-reads
+  // every account's status and campaigns, and the page then files the accounts again.
+  async function sync() {
+    if (!data || syncing) return
+    const profiles = data.profiles.filter((profile) => profile.record.fields.hasToken && !isDeadProfile(profile))
+    setNotice(undefined)
+    const failed: string[] = []
+    for (const [index, profile] of profiles.entries()) {
+      setSyncing({ done: index, total: profiles.length, name: profile.name })
+      try {
+        await api(`/facebook/profiles/${profile.id}/sync`, { method: 'POST' })
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          setSyncing(undefined)
+          return expire()
+        }
+        failed.push(profile.name)
+      }
     }
+    setSyncing(undefined)
+    setNotice(
+      failed.length
+        ? { tone: 'bad', text: `Checked ${profiles.length - failed.length} of ${profiles.length} profiles. Could not check: ${failed.join(', ')}.` }
+        : { tone: 'good', text: `Checked all ${profiles.length} profiles.` },
+    )
+    reload()
   }
 
-  const unseen = active.filter((account) => seen(account) === false).length
-  const noCard = active.filter((account) => !card(account)).length
-  const dead = active.filter(isDown).length
+  const name = (account: Item) => (
+    <th scope="row" className={`${TD} text-left font-medium`}>
+      <span className={isDown(account) ? 'text-red-600 line-through' : ''}>{account.name}</span>
+      {account.status && account.status !== 'Active' && <span className={`ml-2 text-xs font-medium ${isDown(account) ? 'text-red-600' : 'text-amber-600'}`}>{account.status}</span>}
+      <span className="block text-xs font-normal text-neutral-400">{account.fbId}</span>
+    </th>
+  )
+  const cardCells = (account: Item) => {
+    const ours = ourCard(account)
+    const same = ours && lastFour(card(account)) === text(ours, 'Last 4')
+    return (
+      <>
+        <td className={`${TD} whitespace-nowrap ${card(account) ? '' : 'text-neutral-400'}`}>{card(account) || 'No card'}</td>
+        <td className={`${TD} whitespace-nowrap`}>
+          {ours ? (
+            <span className={same ? 'text-emerald-700' : 'font-medium text-red-700'} title={same ? 'Facebook shows the same card' : 'Facebook shows a different card, or none'}>
+              {text(ours, 'Name')} · {text(ours, 'Last 4')}
+            </span>
+          ) : (
+            <span className="text-neutral-400">-</span>
+          )}
+        </td>
+      </>
+    )
+  }
+  const bmCell = (account: Item) => {
+    const bms = bmsOf(account)
+    return (
+      <td className={`${TD} max-w-64 truncate text-neutral-600`} title={bms.join(', ')}>
+        {bms.length ? bms.join(', ') : <span className="text-neutral-400">None</span>}
+      </td>
+    )
+  }
+  const setupCell = (account: Item) => <td className={`${TD} text-neutral-600`}>{setupOf.get(account.id)?.join(', ') ?? <span className="text-neutral-400">None</span>}</td>
+  const checkedCell = (account: Item) => <td className={`${TD} whitespace-nowrap text-neutral-600`}>{checked(account) || <span className="text-amber-600">Not checked yet</span>}</td>
+  const spentCell = (account: Item) => (
+    <td className={TD}>
+      <span className="flex items-center gap-2 whitespace-nowrap text-neutral-600">
+        <Spend account={account} />
+        {new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(stageOf(account).spent)}
+      </span>
+    </td>
+  )
+  // how the ads of a campaign stand with Facebook's review
+  const adsCell = (campaign: Campaign | undefined) => {
+    const ads = campaign?.ads
+    if (!ads || !ads.total) return <span className="text-neutral-400">-</span>
+    if (ads.rejected) return <span className="font-medium text-red-700">{ads.rejected} of {ads.total} rejected</span>
+    if (ads.review) return <span className="text-amber-700">{ads.review} of {ads.total} in review</span>
+    return <span className="text-emerald-700">{ads.approved} of {ads.total} approved</span>
+  }
+  const head = (...columns: ReactNode[]) => (
+    <thead>
+      <tr className="border-b border-neutral-200">
+        {columns.map((column, index) => (
+          <th key={index} scope="col" className={TH}>
+            {column}
+          </th>
+        ))}
+      </tr>
+    </thead>
+  )
+  const cardHeads = [
+    <>
+      Card<From>from Facebook</From>
+    </>,
+    <>
+      Our card<From>our record, Cards page</From>
+    </>,
+  ]
+  const CHECKED = (
+    <>
+      Last checked<From>sync</From>
+    </>
+  )
+
+  const tables: Record<Section, ReactNode> = {
+    live: (
+      <table className="w-full text-sm">
+        {head(
+          'Ad account',
+          'Campaign',
+          <>
+            Budget<From>a day</From>
+          </>,
+          ...cardHeads,
+          <>
+            <span className="flex items-center gap-1.5">
+              <RoleMark role="RedTrack" className="size-4" />
+              RedTrack sees it
+            </span>
+            <From>{redtrack ? `as ${redtrack.name}` : 'no profile set'}</From>
+          </>,
+          'Setup',
+          CHECKED,
+        )}
+        <tbody className="divide-y divide-neutral-100">
+          {rows.map(({ account, running }) => {
+            const sales = running.filter(isSales)
+            const warm = running.filter((campaign) => !isSales(campaign))
+            return (
+              <tr key={account.id} data-account={account.id}>
+                {name(account)}
+                <td className={TD}>
+                  {sales.map((campaign) => (
+                    <span key={campaign.id} className="block font-medium">
+                      {campaign.name}
+                    </span>
+                  ))}
+                  {warm.length > 0 && <span className="block text-xs text-amber-700">page likes still running</span>}
+                </td>
+                <td className={`${TD} whitespace-nowrap tabular-nums`}>
+                  {sales.map((campaign) => (
+                    <span key={campaign.id} className="block">
+                      {money(account, campaign.budget) || <span className="text-neutral-400">-</span>}
+                    </span>
+                  ))}
+                </td>
+                {cardCells(account)}
+                <td className={TD}>
+                  <YesNo value={seen(account)} yes="RedTrack sees it" no="RedTrack cannot see it" />
+                </td>
+                {setupCell(account)}
+                {checkedCell(account)}
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    ),
+    pagelikes: (
+      <table className="w-full text-sm">
+        {head('Ad account', 'Campaign', 'Started', 'Ends', <>Ads<From>Facebook's review</From></>, ...cardHeads, CHECKED)}
+        <tbody className="divide-y divide-neutral-100">
+          {rows.map(({ account, running }) => (
+            <tr key={account.id} data-account={account.id}>
+              {name(account)}
+              <td className={TD}>
+                {running.map((campaign) => (
+                  <span key={campaign.id} className="block">
+                    {campaign.name}
+                  </span>
+                ))}
+              </td>
+              <td className={`${TD} whitespace-nowrap text-neutral-600`}>{short(running[0]?.started) || '-'}</td>
+              <td className={`${TD} whitespace-nowrap text-neutral-600`}>{short(running[0]?.ends) || <span className="text-neutral-400">No end set</span>}</td>
+              <td className={`${TD} whitespace-nowrap`}>{adsCell(running[0])}</td>
+              {cardCells(account)}
+              {checkedCell(account)}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    ),
+    preparing: (
+      <table className="w-full text-sm">
+        {head('Ad account', 'Where it stands', <>Spent<From>in its life</From></>, ...cardHeads, <>BMs<From>sync</From></>, 'Setup', CHECKED)}
+        <tbody className="divide-y divide-neutral-100">
+          {rows.map(({ account, campaigns }) => {
+            const sold = campaigns.find(isSales)
+            const warmed = campaigns.find((campaign) => !isSales(campaign))
+            return (
+              <tr key={account.id} data-account={account.id}>
+                {name(account)}
+                <td className={`${TD} whitespace-nowrap`}>
+                  {!checked(account) ? (
+                    <span className="text-neutral-400">-</span>
+                  ) : sold ? (
+                    <span className="text-neutral-700">Campaign switched off: {sold.name}</span>
+                  ) : warmed ? (
+                    <span className="text-emerald-700">Page likes finished{warmed.started ? ` · ${short(warmed.started)}` : ''}</span>
+                  ) : (
+                    <span className="text-neutral-500">No campaign yet</span>
+                  )}
+                </td>
+                {spentCell(account)}
+                {cardCells(account)}
+                {bmCell(account)}
+                {setupCell(account)}
+                {checkedCell(account)}
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    ),
+    dead: (
+      <table className="w-full text-sm">
+        {head('Ad account', 'Last campaign', <>Spent<From>in its life</From></>, ...cardHeads, <>BMs<From>sync</From></>, CHECKED)}
+        <tbody className="divide-y divide-neutral-100">
+          {rows.map(({ account, campaigns }) => (
+            <tr key={account.id} data-account={account.id}>
+              {name(account)}
+              <td className={`${TD} text-neutral-600`}>{campaigns[0]?.name ?? <span className="text-neutral-400">-</span>}</td>
+              {spentCell(account)}
+              {cardCells(account)}
+              {bmCell(account)}
+              {checkedCell(account)}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    ),
+  }
+  const EMPTY: Record<Section, string> = {
+    live: 'No ad account has a live campaign running.',
+    pagelikes: 'No ad account is running page likes.',
+    preparing: 'No ad account is waiting to be started.',
+    dead: 'No dead ad accounts.',
+  }
 
   return (
     <>
-      <h1 className="text-2xl font-semibold tracking-tight">Ad Accounts</h1>
+      <div className="flex flex-wrap items-center gap-3">
+        <h1 className="text-2xl font-semibold tracking-tight">Ad Accounts</h1>
+        <span className="flex-1" />
+        {syncing && (
+          <span role="status" className="text-sm text-neutral-600">
+            Checking {syncing.done + 1} of {syncing.total}: {syncing.name}
+          </span>
+        )}
+        <button onClick={sync} disabled={Boolean(syncing)} className={button.secondary} title="Reads every profile's ad accounts and campaigns from Facebook again">
+          <RefreshCcw className={`size-4 ${syncing ? 'animate-spin' : ''}`} />
+          {syncing ? 'Syncing…' : 'Sync'}
+        </button>
+      </div>
+
       <div className="mt-4 flex flex-wrap items-center gap-2">
-        <Count n={active.length} tone="good">
-          active
-        </Count>
-        {redtrack ? (
-          <Count n={unseen} tone={unseen ? 'bad' : 'good'}>
-            active that RedTrack cannot see
+        <ToggleGroup.Root
+          type="single"
+          value={tab}
+          onValueChange={(value) => {
+            if (!value) return
+            setTab(value as Section)
+            localStorage.setItem(TAB_KEY, value)
+          }}
+          aria-label="Which ad accounts"
+          className="inline-flex rounded-md border border-neutral-300 p-0.5"
+        >
+          {SECTIONS.map(({ key, label }) => (
+            <ToggleGroup.Item key={key} value={key} className="rounded px-3 py-1 text-sm text-neutral-600 data-[state=on]:bg-blue-700 data-[state=on]:font-medium data-[state=on]:text-white">
+              {label} <span className="tabular-nums opacity-70">{filed[key].length}</span>
+            </ToggleGroup.Item>
+          ))}
+        </ToggleGroup.Root>
+        {tab === 'live' && dayTotal > 0 && (
+          <Count n={filed.live.length} tone="good">
+            live · {new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(dayTotal)} a day in budgets
           </Count>
-        ) : (
-          <span className="rounded-full border-[1.5px] border-amber-300 px-3 py-1 text-sm text-amber-700">No RedTrack profile set (Infrastructure)</span>
         )}
-        {noCard > 0 && (
+        {tab === 'live' &&
+          (redtrack ? (
+            unseen > 0 && (
+              <Count n={unseen} tone="bad">
+                live that RedTrack cannot see
+              </Count>
+            )
+          ) : (
+            <span className="rounded-full border-[1.5px] border-amber-300 px-3 py-1 text-sm text-amber-700">No RedTrack profile set (Infrastructure)</span>
+          ))}
+        {tab === 'live' && noCard > 0 && (
           <Count n={noCard} tone="bad">
-            active with no card
-          </Count>
-        )}
-        {dead > 0 && (
-          <Count n={dead} tone="bad">
-            marked active but disabled
+            live with no card shown
           </Count>
         )}
         <span className="flex-1" />
@@ -109,96 +393,16 @@ export function AdAccounts() {
             className="h-8 w-full rounded-md border border-neutral-300 pr-2 pl-8 text-sm outline-none focus:border-blue-700"
           />
         </div>
-        <ToggleGroup.Root type="single" value={show} onValueChange={(value) => value && setShow(value as 'active' | 'all')} aria-label="Which ad accounts" className="inline-flex rounded-md border border-neutral-300 p-0.5">
-          {(['active', 'all'] as const).map((value) => (
-            <ToggleGroup.Item key={value} value={value} className="rounded px-3 py-1 text-sm text-neutral-600 data-[state=on]:bg-blue-700 data-[state=on]:font-medium data-[state=on]:text-white">
-              {value === 'active' ? 'Active' : `All ${all.length}`}
-            </ToggleGroup.Item>
-          ))}
-        </ToggleGroup.Root>
       </div>
       {notice && (
-        <p role="alert" className="mt-3 text-sm text-red-700">
-          {notice}
+        <p role={notice.tone === 'bad' ? 'alert' : 'status'} className={`mt-3 text-sm ${notice.tone === 'bad' ? 'text-red-700' : 'text-emerald-700'}`}>
+          {notice.text}
         </p>
       )}
 
       <div className="mt-4 overflow-x-auto rounded-xl border border-neutral-200">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="border-b border-neutral-200">
-              <th scope="col" className={TH}>
-                Ad account
-              </th>
-              <th scope="col" className={TH}>
-                Active<From>by hand</From>
-              </th>
-              <th scope="col" className={TH}>
-                Stage<From>from spend</From>
-              </th>
-              <th scope="col" className={TH}>
-                Card<From>from Facebook</From>
-              </th>
-              <th scope="col" className={TH}>
-                Our card<From>our record, Cards page</From>
-              </th>
-              <th scope="col" className={TH}>
-                BMs<From>sync</From>
-              </th>
-              <th scope="col" className={TH}>
-                <span className="flex items-center gap-1.5">
-                  <RoleMark role="RedTrack" className="size-4" />
-                  RedTrack sees it
-                </span>
-                <From>{redtrack ? `as ${redtrack.name}` : 'no profile set'}</From>
-              </th>
-              <th scope="col" className={TH}>
-                Setup
-              </th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-neutral-100">
-            {rows.map((account) => {
-              const bms = [...new Set([...((account.record.fields['Linked BM'] as string[] | undefined) ?? []), ...((account.record.fields['Owner BM'] as string[] | undefined) ?? [])])]
-                .flatMap((id) => data.byKey.get(itemKey('bm', id)) ?? [])
-                .map((bm) => bm.name)
-              const down = isDown(account)
-              const ours = ourCard(account)
-              return (
-                <tr key={account.id} data-account={account.id} data-active={isActive(account)}>
-                  <th scope="row" className={`${TD} text-left font-medium`}>
-                    <span className={down ? 'text-red-600 line-through' : ''}>{account.name}</span>
-                    {down && <span className="ml-2 text-xs font-medium text-red-600">{account.status}</span>}
-                  </th>
-                  <td className={TD}>
-                    <OnOff on={isActive(account)} label={`${account.name}: active`} onChange={(on) => flip(account, on)} />
-                  </td>
-                  <td className={TD}>
-                    <Spend account={account} />
-                  </td>
-                  <td className={`${TD} whitespace-nowrap ${card(account) ? '' : 'text-neutral-400'}`}>{card(account) || 'No card'}</td>
-                  <td className={`${TD} whitespace-nowrap`}>
-                    {ours ? (
-                      <span className={lastFour(card(account)) === text(ours, 'Last 4') ? 'text-emerald-700' : 'font-medium text-red-700'} title={lastFour(card(account)) === text(ours, 'Last 4') ? 'Facebook shows the same card' : 'Facebook shows a different card'}>
-                        {text(ours, 'Name')} · {text(ours, 'Last 4')}
-                      </span>
-                    ) : (
-                      <span className="text-neutral-400">-</span>
-                    )}
-                  </td>
-                  <td className={`${TD} max-w-64 truncate text-neutral-600`} title={bms.join(', ')}>
-                    {bms.length ? bms.join(', ') : <span className="text-neutral-400">None</span>}
-                  </td>
-                  <td className={TD}>
-                    <YesNo value={seen(account)} yes="RedTrack sees it" no="RedTrack cannot see it" />
-                  </td>
-                  <td className={`${TD} text-neutral-600`}>{setupOf.get(account.id)?.join(', ') ?? <span className="text-neutral-400">None</span>}</td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-        {rows.length === 0 && <p className="px-4 py-10 text-center text-sm text-neutral-500">{show === 'active' ? 'No ad account is switched to active yet. Open All and switch on the ones we are running on.' : 'Nothing matches.'}</p>}
+        {tables[tab]}
+        {rows.length === 0 && <p className="px-4 py-10 text-center text-sm text-neutral-500">{words ? 'Nothing matches.' : EMPTY[tab]}</p>}
       </div>
     </>
   )
