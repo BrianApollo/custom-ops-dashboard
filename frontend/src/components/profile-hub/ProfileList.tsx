@@ -1,11 +1,14 @@
 import { Plus, Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { text, type ApiRecord } from '../../lib/api'
-import { Tip } from '../ui'
+import { Select, Tip } from '../ui'
 import { EmailDot, profileEmailState, type MailboxIndex } from './EmailStatus'
 import { displayName, F, hasName, isDead, isLive, rotation, stateOf, uidOf, type State } from './model'
 
 type Filter = 'all' | 'active' | 'dead'
+// the supplier filter: every supplier, one by name, or the profiles with none set
+const ANY = 'any'
+const NONE = 'none'
 
 interface Props {
   records: ApiRecord[]
@@ -44,16 +47,35 @@ export function StateChip({ record }: { record: ApiRecord }) {
 }
 
 const matches = (record: ApiRecord, words: string[]) => {
-  const haystack = `${text(record, F.name)} ${text(record, F.fbEmail)} ${text(record, F.mailboxEmail)} ${uidOf(record)}`.toLowerCase()
+  const haystack = `${text(record, F.name)} ${text(record, F.fbEmail)} ${text(record, F.mailboxEmail)} ${uidOf(record)} ${text(record, F.supplier)}`.toLowerCase()
   return words.every((word) => haystack.includes(word))
 }
 
-// Search, Active/Dead filter and the list in three groups: In setup, Live, Dead (greyed)
-export function ProfileList({ records, value, onValueChange, onAdd, unsaved, mailboxes }: Props) {
+// Search, Active/Dead filter, supplier filter and the list in three groups: In setup, Live, Dead (greyed)
+export function ProfileList({ records: every, value, onValueChange, onAdd, unsaved, mailboxes }: Props) {
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<Filter>('active')
   // only profiles whose email is not connected, or needs reconnecting
   const [emailOnly, setEmailOnly] = useState(false)
+  // which supplier's profiles are listed (Jay, 2026-12-26); the counts on the chips follow it
+  const [supplier, setSupplier] = useState(ANY)
+  const supplierOf = (record: ApiRecord) => text(record, F.supplier).trim()
+  const suppliers = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const record of every) counts.set(supplierOf(record), (counts.get(supplierOf(record)) ?? 0) + 1)
+    const named = [...counts].filter(([name]) => name).sort(([a], [b]) => a.localeCompare(b))
+    return [
+      { value: ANY, label: `All suppliers (${every.length})` },
+      ...named.map(([name, count]) => ({ value: `is:${name}`, label: `${name} (${count})` })),
+      ...(counts.get('') ? [{ value: NONE, label: `No supplier set (${counts.get('')})` }] : []),
+    ]
+  }, [every])
+  // a supplier that no longer has a profile (the last one was re-tagged) falls back to all
+  const chosen = suppliers.some((option) => option.value === supplier) ? supplier : ANY
+  const records = useMemo(
+    () => (chosen === ANY ? every : every.filter((record) => (chosen === NONE ? !supplierOf(record) : `is:${supplierOf(record)}` === chosen))),
+    [every, chosen],
+  )
 
   const emailStates = useMemo(() => new Map(mailboxes ? records.map((record) => [record.id, profileEmailState(record, mailboxes)]) : []), [records, mailboxes])
   const needsEmail = (record: ApiRecord) => {
@@ -122,6 +144,7 @@ export function ProfileList({ records, value, onValueChange, onAdd, unsaved, mai
             </button>
           </Tip>
         </div>
+        {suppliers.length > 1 && <Select label="Supplier" value={chosen} options={suppliers} onValueChange={setSupplier} className="h-8 w-full" />}
         {mailboxes && (emailCount > 0 || emailOnly) && (
           <button
             type="button"
@@ -165,7 +188,7 @@ export function ProfileList({ records, value, onValueChange, onAdd, unsaved, mai
             ))}
           </div>
         ))}
-        {groups.length === 0 && <p className="px-2 py-6 text-center text-sm text-neutral-500">{records.length ? 'Nothing matches.' : 'No profiles yet.'}</p>}
+        {groups.length === 0 && <p className="px-2 py-6 text-center text-sm text-neutral-500">{every.length ? 'Nothing matches.' : 'No profiles yet.'}</p>}
       </div>
     </aside>
   )
