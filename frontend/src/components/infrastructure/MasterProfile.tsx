@@ -16,22 +16,21 @@ interface Props {
 
 // The profile whose token is used when nothing names one: scheduled budget and
 // status changes, scaling rules, and any page left on "Master profile".
-export function MasterProfile({ data, onChanged, onSelect }: Props) {
+// One box of the row at the top of the page (see ProfileRoles): it sits furthest right and is laid out like the tool boxes.
+function MasterProfile({ data, onChanged, onSelect }: Props) {
   const [changing, setChanging] = useState(false)
   const master = data.profiles.find((profile) => profile.id === data.masterProfileId)
   const token = master && tokenState(master.record)
 
   return (
-    <section className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3 rounded-lg border border-neutral-200 bg-white px-4 py-3">
-      <div className="min-w-0 flex-1">
-        <h2 className="flex items-center gap-2 text-sm font-semibold">
-          <RoleMark role="Master" className="size-5" />
-          Master profile
-        </h2>
-        <p className="mt-0.5 text-sm text-neutral-600">Scheduled actions, scaling rules and anything not tied to a profile use this profile's token.</p>
+    <div className="ml-auto flex min-w-0 items-center gap-2.5">
+      <RoleMark role="Master" className="size-5" />
+      <div className="min-w-0">
+        <h2 className="text-sm font-semibold">Master profile</h2>
+        <p className="text-xs text-neutral-500">runs schedules and rules</p>
       </div>
       {master && token ? (
-        <div className="flex min-w-0 items-center gap-3">
+        <div className="flex min-w-0 items-center gap-2.5">
           <button onClick={() => onSelect(itemKey('profile', master.id))} className="min-w-0 truncate text-sm font-medium hover:text-blue-800 hover:underline">
             {master.name}
           </button>
@@ -56,6 +55,17 @@ export function MasterProfile({ data, onChanged, onSelect }: Props) {
           }}
         />
       )}
+    </div>
+  )
+}
+
+// The row at the top of the Infrastructure page, all on one line (Jay, 2026-12-25): the profile each tool
+// logs in as, then the Master Profile furthest to the right.
+export function ProfileRoles(props: Props) {
+  return (
+    <section aria-label="Profiles our tools and schedules use" className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3 rounded-lg border border-neutral-200 bg-white px-4 py-3">
+      <ToolProfiles data={props.data} onChanged={props.onChanged} />
+      <MasterProfile {...props} />
     </section>
   )
 }
@@ -64,7 +74,7 @@ export function MasterProfile({ data, onChanged, onSelect }: Props) {
 const NONE = 'none'
 const TOOL_NEEDS: Record<Tool, string> = { RedTrack: 'needs every active ad account', 'Re:amaze': 'needs every page we run on' }
 
-export function ToolProfiles({ data, onChanged }: { data: Data; onChanged: () => void }) {
+function ToolProfiles({ data, onChanged }: { data: Data; onChanged: () => void }) {
   const [error, setError] = useState<string>()
   const options = (current?: string) => [
     { value: NONE, label: 'Not set' },
@@ -80,7 +90,7 @@ export function ToolProfiles({ data, onChanged }: { data: Data; onChanged: () =>
     }
   }
   return (
-    <section aria-label="Profiles our tools use" className="mt-3 flex flex-wrap items-center gap-x-8 gap-y-3 rounded-lg border border-neutral-200 bg-white px-4 py-3">
+    <>
       {TOOLS.map((tool) => {
         const current = data.tools[tool]?.profileId
         return (
@@ -90,7 +100,7 @@ export function ToolProfiles({ data, onChanged }: { data: Data; onChanged: () =>
               <h2 className="text-sm font-semibold">{tool} profile</h2>
               <p className="text-xs text-neutral-500">{TOOL_NEEDS[tool]}</p>
             </div>
-            <Select label={`${tool} profile`} value={current ?? NONE} options={options(current)} onValueChange={(value) => change(tool, value)} className="w-48" />
+            <Select label={`${tool} profile`} value={current ?? NONE} options={options(current)} onValueChange={(value) => change(tool, value)} className="w-44" />
           </div>
         )
       })}
@@ -99,7 +109,7 @@ export function ToolProfiles({ data, onChanged }: { data: Data; onChanged: () =>
           {error}
         </p>
       )}
-    </section>
+    </>
   )
 }
 
