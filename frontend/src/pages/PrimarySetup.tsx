@@ -130,7 +130,7 @@ export function PrimarySetup() {
   const [level, setLevel] = useState<number>()
   const syncing = useRef(false)
   const board = useRef<HTMLDivElement>(null)
-  const [wires, setWires] = useState<string[]>([])
+  const [wires, setWires] = useState<Wire[]>([])
   const [cheer, setCheer] = useState(false)
   // a setup just created: opened once the list has it (until then the one on screen stays)
   const [wanted, setWanted] = useState('')
@@ -174,7 +174,8 @@ export function PrimarySetup() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current?.id, loadedId, full, ready])
 
-  // A dashed line from the tapped asset to each asset of this setup it is not connected to yet.
+  // A line from the tapped asset to every other asset of this setup it has a link to make: solid green when it is
+  // connected, dashed amber when it is not yet (Jay, 2026-12-25: staff should see what IS connected, not only what is missing).
   // Drawn from where the tiles really are, so it is worked out again whenever they move.
   useLayoutEffect(() => {
     const box = board.current
@@ -185,9 +186,9 @@ export function PrimarySetup() {
       const tile = (key: string) => box!.querySelector<HTMLElement>(`[data-key="${key}"]`)?.getBoundingClientRect()
       const a = tile(from!.key)
       if (!a) return setWires([])
-      const lines: string[] = []
+      const lines: Wire[] = []
       for (const link of linksOf(r!, from!)) {
-        const b = link.ok ? undefined : tile(link.target.key)
+        const b = tile(link.target.key)
         if (!b) continue
         const below = b.top > a.top
         const x1 = a.left + a.width / 2 - frame.left
@@ -195,9 +196,10 @@ export function PrimarySetup() {
         const x2 = b.left + b.width / 2 - frame.left
         const y2 = (below ? b.top : b.bottom) - frame.top
         const mid = (y1 + y2) / 2
-        lines.push(`M${x1},${y1} C${x1},${mid} ${x2},${mid} ${x2},${y2}`)
+        lines.push({ d: `M${x1},${y1} C${x1},${mid} ${x2},${mid} ${x2},${y2}`, ok: link.ok })
       }
-      setWires(lines)
+      // the missing ones are drawn last, on top
+      setWires([...lines.filter((line) => line.ok), ...lines.filter((line) => !line.ok)])
     }
     draw()
     const watch = new ResizeObserver(draw)
@@ -554,8 +556,8 @@ export function PrimarySetup() {
       {/* keyed by the setup the slots came from, so tiles start fresh on a switch and only cheer for real changes */}
       <div key={loadedId} ref={board} className="relative mt-4 divide-y divide-neutral-100">
         <svg aria-hidden className="pointer-events-none absolute inset-0 size-full">
-          {wires.map((d) => (
-            <path key={d} d={d} fill="none" strokeWidth="2" strokeDasharray="5 5" strokeLinecap="round" className="stroke-amber-500" />
+          {wires.map(({ d, ok }) => (
+            <path key={d} d={d} fill="none" strokeWidth="2" strokeDasharray={ok ? undefined : '5 5'} strokeLinecap="round" className={ok ? 'stroke-emerald-600' : 'stroke-amber-500'} />
           ))}
         </svg>
         <Row
@@ -651,6 +653,12 @@ function trouble(item: Item): { tone: Tone; label: string } | undefined {
   }
   if (item.kind === 'bm' && !item.record.fields.hasToken) return { tone: 'amber', label: 'No system user token' }
   return undefined
+}
+
+// one line on the board from the tapped tile: `ok` = that link exists (solid green), else it is still to make (dashed amber)
+interface Wire {
+  d: string
+  ok: boolean
 }
 
 // picked = the tapped tile; yes / no = connected to it or not; other = nothing to do with it
