@@ -25,6 +25,8 @@ interface Side {
 interface Preview {
   keep: Side
   from: Side
+  // both records as the server saw them for this preview; sent back with the merge
+  fingerprint: string
   loginMoves: boolean
   filled: string[]
   conflicts: { column: string; field: string; keep: unknown; from: unknown }[]
@@ -100,7 +102,7 @@ export function MergeDialog({ current, others, other: preset, unsaved, onClose, 
     try {
       await api(`/profiles/${preview.keep.id}/merge`, {
         method: 'POST',
-        body: { from: preview.from.id, take: [...take], seen: { keep: preview.keep.updatedAt, from: preview.from.updatedAt } },
+        body: { from: preview.from.id, take: [...take], seen: preview.fingerprint },
       })
       onMerged(preview.keep.id, preview.from.id)
     } catch (err) {

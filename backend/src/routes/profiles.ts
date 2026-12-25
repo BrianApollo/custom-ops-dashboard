@@ -169,6 +169,26 @@ async function load(keepId: string, fromId: string) {
   return { keep, from }
 }
 
+// A mark of both records exactly as they are, every column: the preview hands it out and the merge asks for it
+// back, so what was confirmed on screen is what is merged. It is a hash; nothing can be read out of it.
+async function fingerprint(keep: Row, from: Row) {
+  const whole = (row: Row) => Object.keys(row).sort().map((column) => [column, row[column] ?? null])
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([whole(keep), whole(from)])))
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
+// The setups that name a record, with their slots as they will be once `from` is swapped for `keep`. A setup whose
+// saved slots cannot be read cannot be rewritten, so a merge that would leave the removed id in it is refused.
+async function setupsNaming(fromId: string, keepId: string) {
+  return (await rows(sql(`SELECT id, name, slots FROM fb_setups WHERE instr(coalesce(slots, ''), ?) > 0`, fromId))).map((row) => {
+    try {
+      return { id: row.id as string, before: row.slots as string, after: swapSlots(row.slots as string, fromId, keepId) }
+    } catch {
+      throw conflict(`The setup “${row.name ?? row.id}” holds this profile, but its saved slots cannot be read. Open that setup and save it again (or delete it), then merge.`)
+    }
+  })
+}
+
 const junctions = () => [...getTable('profiles').fields.values()].filter((field): field is Junction => field.kind === 'junction')
 const summary = (row: Row) => ({ id: row.id as string, name: (row.profile_name as string | null) ?? '', hasLogin: hasLogin(row), updatedAt: row.updated_at as string })
 
@@ -176,6 +196,8 @@ const summary = (row: Row) => ({ id: row.id as string, name: (row.profile_name a
 export async function previewMerge(keepId: string, fromId: string) {
   const { keep, from } = await load(keepId, fromId)
   const plan = planMerge(keep, from, new Set())
+  // refused here already, so the confirm box never offers a merge that cannot be done
+  await setupsNaming(fromId, keepId)
   const names = fieldNames()
   const label = (column: string) => names.get(column) ?? column
   const links = junctions()
@@ -194,6 +216,7 @@ export async function previewMerge(keepId: string, fromId: string) {
   return {
     keep: summary(keep),
     from: summary(from),
+    fingerprint: await fingerprint(keep, from),
     loginMoves: plan.loginMoves,
     filled: plan.filled.map(label),
     conflicts: plan.conflicts.map(({ column, keep: mine, from: theirs }) => ({ column, field: label(column), keep: mine, from: theirs })),
@@ -212,25 +235,18 @@ export async function previewMerge(keepId: string, fromId: string) {
 const REFUSED = 'merge-refused-something-changed'
 const mustHold = (ok: string) => `SELECT CASE WHEN ${ok} THEN 1 ELSE json('${REFUSED}') END AS held`
 
-// The merge. `seen` is each record's `updated_at` as the caller's preview showed it, so what was confirmed is
-// what is merged.
-export async function mergeProfiles(keepId: string, fromId: string, take: string[], seen: { keep?: unknown; from?: unknown }, actorId: string | null) {
-  if (typeof seen?.keep !== 'string' || typeof seen?.from !== 'string') throw invalid('seen must hold both records as the preview showed them', 'seen')
+// The merge. `seen` is the preview's fingerprint of both records: if either has changed in any column since the
+// confirm box was drawn, nothing is merged.
+export async function mergeProfiles(keepId: string, fromId: string, take: string[], seen: unknown, actorId: string | null) {
+  if (typeof seen !== 'string' || !seen) throw invalid('seen must be the fingerprint the preview gave', 'seen')
   const { keep, from } = await load(keepId, fromId)
   const CHANGED = 'Something changed since you looked (one of the two profiles, or a setup that holds one). Nothing was merged; open the merge again.'
-  if (seen.keep !== keep.updated_at || seen.from !== from.updated_at) throw conflict(CHANGED)
+  if (seen !== (await fingerprint(keep, from))) throw conflict(CHANGED)
   const plan = planMerge(keep, from, new Set(take))
   const unknown = take.filter((column) => !plan.conflicts.some((c) => c.column === column))
   if (unknown.length) throw invalid(`Not a field the two records fill differently: ${unknown.join(', ')}`, 'take')
 
-  const setups = (await rows(sql(`SELECT id, slots FROM fb_setups WHERE instr(coalesce(slots, ''), ?) > 0`, fromId))).map((row) => {
-    try {
-      return { id: row.id as string, before: row.slots as string, after: swapSlots(row.slots as string, fromId, keepId) }
-    } catch {
-      // a setup whose slots are not readable is left alone; it is still part of what must not have changed
-      return { id: row.id as string, before: row.slots as string, after: row.slots as string }
-    }
-  })
+  const setups = await setupsNaming(fromId, keepId)
   const now = nowIso()
   // a record exactly as it was read: every column compared (`IS` also matches an empty one), so a change that
   // left `updated_at` alone, or was made in the same millisecond, is still seen
@@ -316,12 +332,12 @@ profilesRouter.get('/profiles/:id/merge/:from', async (req, res) => {
   res.json(await previewMerge(req.params.id, req.params.from))
 })
 
-// POST /profiles/:id/merge { from, take?: [column], seen: { keep, from } }: merges :from into :id and deletes :from
+// POST /profiles/:id/merge { from, take?: [column], seen: <the preview's fingerprint> }: merges :from into :id and deletes :from
 profilesRouter.post('/profiles/:id/merge', async (req, res) => {
   const user = admin(res)
-  const body = (req.body ?? {}) as { from?: unknown; take?: unknown; seen?: { keep?: unknown; from?: unknown } }
+  const body = (req.body ?? {}) as { from?: unknown; take?: unknown; seen?: unknown }
   if (typeof body.from !== 'string') throw invalid('from must be a profile id', 'from')
   const take = body.take === undefined ? [] : body.take
   if (!Array.isArray(take) || take.some((column) => typeof column !== 'string')) throw invalid('take must be a list of field columns', 'take')
-  res.json(await mergeProfiles(req.params.id, body.from, take as string[], body.seen ?? {}, user.id))
+  res.json(await mergeProfiles(req.params.id, body.from, take as string[], body.seen, user.id))
 })
