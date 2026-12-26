@@ -596,7 +596,7 @@ export function PrimarySetup() {
         />
       )}
 
-      {level && <LevelTable r={r} data={data} n={level} level={steps[level - 1]} onChanged={reload} />}
+      {level && <LevelTable r={r} data={data} n={level} level={steps[level - 1]} picked={pickedItem} onChanged={reload} />}
     </Roles.Provider>
     </Waiting.Provider>
   )
@@ -1010,7 +1010,7 @@ function LevelButton({ n, level, done, current, open, onOpen }: { n: number; lev
 
 // One level's table. Level 1 is reach by any route (plain crosses); levels 2 and 3 are the wiring. Backups are listed after the main rows, lighter: they are not part of the count.
 // The share plan for the level (what to do, most useful first) stays folded away until asked for.
-function LevelTable({ r, data, n, level, onChanged }: { r: Resolved; data: Data; n: number; level: Level; onChanged: () => void }) {
+function LevelTable({ r, data, n, level, picked, onChanged }: { r: Resolved; data: Data; n: number; level: Level; picked?: Item; onChanged: () => void }) {
   const [plan, setPlan] = useState(false)
   // the share whose link was copied last: its steps stay on screen until closed
   const [help, setHelp] = useState<ShareHelp>()
@@ -1060,6 +1060,22 @@ function LevelTable({ r, data, n, level, onChanged }: { r: Resolved; data: Data;
     // option 1's link is on the clipboard straight away; the other tab copies its own
     void copy(next.ways[0].link)
   }
+  // The steps follow the tile picked above (Jay, 2026-12-26: with TB Ad Acc 1 picked the box still showed the
+  // steps of the account whose link was copied before, and he shared that one). A picked row of this table moves
+  // the open box to that row, the same BM when it is still missing there; with nothing to share it closes.
+  // Nothing is copied here: the clipboard only ever follows a press.
+  const pickedId = picked?.id
+  useEffect(() => {
+    if (!picked || !help || picked.id === help.item.id || picked.kind !== help.item.kind) return
+    const missing = r.allBms
+      .filter((bm) => !isDown(bm) && !isDown(picked) && (n === 3 ? !bmHasAccount(bm, picked) : !inBm(picked, bm)))
+      .sort((a, b) => Number(b.id === help.bm.id) - Number(a.id === help.bm.id))
+    const next = missing.map((bm) => (n === 3 ? shareHelp(data, r, picked, bm) : inviteHelp(data, r, picked, bm))).find(Boolean)
+    setHelp(next)
+    setCopied('')
+    // only a change of the picked tile moves the box
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pickedId])
   const list = todos(r).filter((todo) => todo.level === n)
   const spare = new Set([...r.backupProfiles, ...r.backupBms, ...r.backupAdAccounts].map((item) => item.id))
   const done = level.need > 0 && level.have === level.need
@@ -1288,6 +1304,8 @@ function ShareBox({ help, copied, onCopy, onClose, onChanged, lead }: { help: Sh
         <p className="flex min-w-0 items-center gap-2 text-base font-semibold">
           <ItemIcon className="size-4 shrink-0 text-neutral-500" />
           <span className="truncate">{help.item.name}</span>
+          {/* the ad account's own number, so the box can never be read as another account's */}
+          {help.item.kind === 'adAccount' && <span data-box-id className="shrink-0 text-xs font-normal text-neutral-500 tabular-nums">{help.item.fbId}</span>}
           <ArrowRight className="size-4 shrink-0 text-neutral-400" />
           <BmIcon className="size-4 shrink-0 text-neutral-500" />
           <span className="truncate">{help.bm.name}</span>
